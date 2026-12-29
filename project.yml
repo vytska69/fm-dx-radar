@@ -1,6 +1,7 @@
 name: FMDXRadar
 options:
   bundleIdPrefix: lt.fmdx
+  developmentLanguage: lt
   deploymentTarget:
     iOS: "16.0"
 packages:
@@ -10,6 +11,7 @@ targets:
   FMDXRadar:
     type: application
     platform: iOS
+    scheme: {}
     sources:
       - App
     dependencies:
@@ -19,6 +21,7 @@ targets:
       properties:
         CFBundleDisplayName: FM DX
         CFBundleDevelopmentRegion: lt
+        CFBundleLocalizations: [lt]
         CFBundleShortVersionString: "0.1"
         CFBundleVersion: "1"
         UILaunchScreen: {}

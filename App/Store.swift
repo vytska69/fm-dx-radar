@@ -86,11 +86,19 @@ final class Store: ObservableObject {
         UIAccessibility.post(notification: .announcement, argument: text)
     }
 
+    /// Refreshes when the data is old or belongs to another place; otherwise only re-reads the clock
+    func wake() {
+        if busy { return }
+        let old = snapshot.map { Date().timeIntervalSince($0.fetched) > 3 * 3600 || Geo.distanceKm($0.home, home) > 30 } ?? true
+        if old { refresh() } else { objectWillChange.send() }
+    }
+
     func refresh() {
         task?.cancel()
         busy = true
         error = nil
         locationNote = nil
+        say("Atnaujinu prognozę.")
         task = Task { [weak self] in
             await self?.load()
         }
@@ -99,16 +107,22 @@ final class Store: ObservableObject {
     private func load() async {
         if useLocation {
             progress = "Nustatau vietą."
-            if let c = await locator.current(), abs(c.lat) <= 69 {
+            let c = await locator.current()
+            if Task.isCancelled { return }
+            if let c, abs(c.lat) <= 69 {
                 saveHome(Coordinate(lat: (c.lat * 100).rounded() / 100, lon: (c.lon * 100).rounded() / 100))
             } else if locator.refused {
                 locationNote = "Vietos naudoti neleidai, todėl skaičiuoju išsaugotai vietai. Leidimą gali įjungti telefono nustatymuose."
             } else {
                 locationNote = "Vietos nustatyti nepavyko, todėl skaičiuoju išsaugotai vietai."
             }
-            if Task.isCancelled { return }
         }
         let home = self.home
+        // what is on screen was worked out for another place
+        if let s = snapshot, Geo.distanceKm(s.home, home) > 30 {
+            snapshot = nil
+            try? FileManager.default.removeItem(at: Self.cacheURL)
+        }
         progress = "Jungiuosi prie F5LEN."
         do {
             let steps = try await client.steps()
@@ -117,13 +131,17 @@ final class Store: ObservableObject {
             var failed = 0
             for (i, step) in steps.enumerated() {
                 if Task.isCancelled { return }
-                progress = "Siunčiu \(i + 1) iš \(steps.count)."
+                progress = "Atsisiunčiu \(i + 1) iš \(steps.count)."
+                if (i + 1) % 10 == 0 { say(progress) }
                 do {
-                    let w = try await client.window(for: step, around: home, layout: first.layout, total: first.total)
+                    let w = try await client.window(for: step, around: home, layout: first.layout, total: first.total,
+                                                    reference: first.modified)
                     let a = await Task.detached(priority: .userInitiated) {
                         Analyzer.analyze(step: step, window: w, home: home, places: Places.all)
                     }.value
                     done.append(a)
+                } catch F5LENError.stale {
+                    // a leftover of an older run under a name the page still lists
                 } catch {
                     failed += 1
                 }
@@ -142,6 +160,8 @@ final class Store: ObservableObject {
             }
             var spoken = "Prognozė atnaujinta."
             if let c = current { spoken += " " + Wording.headline(c) }
+            if let n = locationNote { spoken += " " + n }
+            if let e = error { spoken += " " + e }
             say(spoken)
         } catch {
             if Task.isCancelled { return }

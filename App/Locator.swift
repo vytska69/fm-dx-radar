@@ -5,7 +5,8 @@ import DXCore
 @MainActor
 final class Locator: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
-    private var continuation: CheckedContinuation<Coordinate?, Never>?
+    /// Everyone who waits for the one request that is on its way
+    private var waiters: [CheckedContinuation<Coordinate?, Never>] = []
 
     override init() {
         super.init()
@@ -19,10 +20,11 @@ final class Locator: NSObject, CLLocationManagerDelegate {
     }
 
     func current() async -> Coordinate? {
-        if continuation != nil || refused { return nil }
+        if refused { return nil }
         let status = manager.authorizationStatus
         return await withCheckedContinuation { (c: CheckedContinuation<Coordinate?, Never>) in
-            continuation = c
+            waiters.append(c)
+            guard waiters.count == 1 else { return }
             if status == .notDetermined {
                 manager.requestWhenInUseAuthorization()
             } else {
@@ -32,12 +34,13 @@ final class Locator: NSObject, CLLocationManagerDelegate {
     }
 
     private func finish(_ c: Coordinate?) {
-        continuation?.resume(returning: c)
-        continuation = nil
+        let w = waiters
+        waiters = []
+        for one in w { one.resume(returning: c) }
     }
 
     private func authorizationChanged(_ status: CLAuthorizationStatus) {
-        guard continuation != nil else { return }
+        guard !waiters.isEmpty else { return }
         switch status {
         case .authorizedWhenInUse, .authorizedAlways:
             manager.requestLocation()

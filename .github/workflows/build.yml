@@ -21,8 +21,14 @@ jobs:
         run: swift test --package-path DXCore
       - name: Project
         run: |
-          which xcodegen || brew install xcodegen
+          if ! which xcodegen; then
+            curl -fsSL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+            unzip -q xcodegen.zip -d xg
+            export PATH="$PWD/xg/xcodegen/bin:$PATH"
+            xcodegen --version || brew install xcodegen
+          fi
           xcodegen generate
+          rm -rf xg xcodegen.zip
       - name: Build
         run: |
           set -o pipefail

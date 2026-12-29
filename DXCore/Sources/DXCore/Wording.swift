@@ -10,7 +10,7 @@ public enum Wording {
         case .good: return "geras"
         case .strong: return "stiprus"
         case .veryStrong: return "labai stiprus"
-        case .duct: return "ypač stiprus, ductas"
+        case .duct: return "ypač stiprus, bangolaidis"
         }
     }
 
@@ -50,9 +50,14 @@ public enum Wording {
     }
 
     public static func peak(_ p: Peak) -> String {
-        var s = "Didžiausia reikšmė per 1000 km yra \(number(p.value)), \(level(TropoLevel(value: p.value))). "
-        s += "Ji yra už \(km(p.distanceKm)) \(sectorTowards[sectorIndex(p.sector)])"
-        if let n = p.near { s += ", netoli \(n)" }
+        let l = TropoLevel(value: p.value)
+        var s = "Didžiausia reikšmė 1000 km spinduliu yra \(number(p.value)), \(l == .none ? level(l) : "lygis " + level(l)). "
+        if p.distanceKm < 5 {
+            s += "Ji yra tavo vietoje"
+        } else {
+            s += "Ji yra už \(km(p.distanceKm)) \(sectorTowards[sectorIndex(p.sector)])"
+            if let n = p.near { s += ", netoli \(n)" }
+        }
         return s + "."
     }
 
@@ -76,7 +81,7 @@ public enum Wording {
     }
 
     public static func row(_ a: StepAnalysis, zone: TimeZone = .current) -> String {
-        "\(time(a.step.time, zone: zone)). \(headline(a))"
+        "\(time(a.step.time, zone: zone)) \(headline(a))"
     }
 
     public static func age(since: Date, now: Date = Date()) -> String {

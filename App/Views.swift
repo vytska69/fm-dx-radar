@@ -7,10 +7,9 @@ struct StatusSection: View {
 
     var body: some View {
         Section {
-            if store.busy {
-                Text(store.progress.isEmpty ? "Atnaujinu." : store.progress)
-            } else {
-                Button("Atnaujinti prognozę") { store.refresh() }
+            // one button that stays in place, so VoiceOver does not lose its focus
+            Button(store.busy ? (store.progress.isEmpty ? "Atnaujinu." : store.progress) : "Atnaujinti prognozę") {
+                if !store.busy { store.refresh() }
             }
             if let e = store.error {
                 Text(e)
@@ -19,7 +18,7 @@ struct StatusSection: View {
                 Text(n)
             }
             if let s = store.snapshot {
-                Text("Duomenys atsiųsti \(Wording.age(since: s.fetched)). Šaltinis: F5LEN.")
+                Text("Šaltinis: F5LEN. Duomenys atsisiųsti \(Wording.age(since: s.fetched))")
             } else if !store.busy {
                 Text("Duomenų dar nėra.")
             }
@@ -119,6 +118,11 @@ struct SettingsView: View {
     @State private var lon = ""
     @State private var message = ""
 
+    /// Lithuanian writes and reads the decimal part after a comma
+    func comma(_ v: Double) -> String {
+        String(v).replacingOccurrences(of: ".", with: ",")
+    }
+
     func parse(_ s: String) -> Double? {
         Double(s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
     }
@@ -131,13 +135,13 @@ struct SettingsView: View {
                         get: { store.useLocation },
                         set: { store.setUseLocation($0) }
                     ))
-                    Text("Dabar skaičiuojama vietai: platuma \(String(store.home.lat)), ilguma \(String(store.home.lon)).")
+                    Text("Dabar skaičiuojama vietai: platuma \(comma(store.home.lat)), ilguma \(comma(store.home.lon)).")
                 }
                 Section("Vieta ranka") {
-                    TextField("Platuma, pavyzdžiui 54.749", text: $lat)
+                    TextField("Platuma, pavyzdžiui 54,749", text: $lat)
                         .keyboardType(.numbersAndPunctuation)
                         .accessibilityLabel("Platuma laipsniais")
-                    TextField("Ilguma, pavyzdžiui 23.49", text: $lon)
+                    TextField("Ilguma, pavyzdžiui 23,49", text: $lon)
                         .keyboardType(.numbersAndPunctuation)
                         .accessibilityLabel("Ilguma laipsniais")
                     Button("Išsaugoti vietą ir atnaujinti") {
@@ -148,6 +152,7 @@ struct SettingsView: View {
                         }
                         message = "Vieta išsaugota, telefono vieta išjungta."
                         store.setHome(Coordinate(lat: a, lon: o))
+                        store.say(message)
                     }
                     if !message.isEmpty {
                         Text(message)
@@ -163,8 +168,8 @@ struct SettingsView: View {
             }
             .navigationTitle("Nustatymai")
             .onAppear {
-                lat = String(store.home.lat)
-                lon = String(store.home.lon)
+                lat = comma(store.home.lat)
+                lon = comma(store.home.lon)
             }
         }
     }

@@ -43,6 +43,8 @@ public enum F5LENError: Error, LocalizedError, Equatable {
     case badResponse(String)
     case noSteps
     case layoutChanged
+    /// The file is a leftover of an older run
+    case stale
 
     public var errorDescription: String? {
         switch self {
@@ -50,6 +52,7 @@ public enum F5LENError: Error, LocalizedError, Equatable {
         case .badResponse(let why): return "Nesuprantamas F5LEN atsakymas: \(why)."
         case .noSteps: return "F5LEN puslapyje neradau prognozių sąrašo. Gal pasikeitė puslapio sandara."
         case .layoutChanged: return "Pasikeitė F5LEN failo sandara."
+        case .stale: return "F5LEN failas yra senos prognozės likutis."
         }
     }
 }
@@ -122,12 +125,29 @@ public struct F5LENClient: Sendable {
         return Int(value[value.index(after: slash)...].trimmingCharacters(in: .whitespaces))
     }
 
+    /// `Last-Modified: Mon, 28 Dec 2026 18:49:03 GMT`
+    static func modified(_ r: HTTPResult) -> Date? {
+        guard let value = r.headers["last-modified"] else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return f.date(from: value)
+    }
+
+    /// The server keeps files of older runs under names the page still lists.
+    /// A file belongs to the current run when it was written within a few hours of the first one.
+    static func isStale(_ r: HTTPResult, reference: Date?) -> Bool {
+        guard let m = modified(r), let ref = reference else { return false }
+        return abs(m.timeIntervalSince(ref)) > 6 * 3600
+    }
+
     static func url(_ file: String) -> URL {
         imagesURL.appendingPathComponent(file)
     }
 
     /// Reads the directory of one file with two small requests, or the whole file where the server ignores ranges
-    public func layout(file: String) async throws -> (layout: TiffLayout, total: Int) {
+    public func layout(file: String) async throws -> (layout: TiffLayout, total: Int, modified: Date?) {
         let url = Self.url(file)
         let head = try await http.get(url, range: 0 ..< 16)
         if head.status == 206, let total = Self.totalLength(head) {
@@ -137,7 +157,7 @@ public struct F5LENClient: Sendable {
                 if tail.status == 206,
                    let found = try? Tiff.layout(data: tail.body, dataOffset: h.ifdOffset, ifdOffset: h.ifdOffset,
                                                 littleEndian: h.littleEndian) {
-                    return (found, total)
+                    return (found, total, Self.modified(head))
                 }
             }
         }
@@ -148,16 +168,18 @@ public struct F5LENClient: Sendable {
         guard whole.status == 200 else { throw F5LENError.http(whole.status) }
         let h = try Tiff.header(whole.body)
         let found = try Tiff.layout(data: whole.body, dataOffset: 0, ifdOffset: h.ifdOffset, littleEndian: h.littleEndian)
-        return (found, whole.body.count)
+        return (found, whole.body.count, Self.modified(whole))
     }
 
     /// Whole rows between two latitudes
-    public func window(file: String, layout: TiffLayout, total: Int, latMax: Double, latMin: Double) async throws -> GridWindow {
+    public func window(file: String, layout: TiffLayout, total: Int, latMax: Double, latMin: Double,
+                       reference: Date? = nil) async throws -> GridWindow {
         let first = layout.row(forLat: max(latMax, latMin))
         let last = max(first, layout.row(forLat: min(latMax, latMin)))
         let rows = first ... last
         guard let range = layout.byteRange(rows: rows) else { throw F5LENError.badResponse("eilutės faile ne iš eilės") }
         let r = try await http.get(Self.url(file), range: range)
+        if Self.isStale(r, reference: reference) { throw F5LENError.stale }
         switch r.status {
         case 206:
             guard Self.totalLength(r) == total, r.body.count == range.count else { throw F5LENError.layoutChanged }
@@ -173,14 +195,17 @@ public struct F5LENClient: Sendable {
     }
 
     /// The rows around home; reads the directory again when this file is not laid out like the first one
-    public func window(for step: ForecastStep, around home: Coordinate, layout: TiffLayout, total: Int) async throws -> GridWindow {
+    public func window(for step: ForecastStep, around home: Coordinate, layout: TiffLayout, total: Int,
+                       reference: Date? = nil) async throws -> GridWindow {
         let top = min(89.9, home.lat + Self.latitudeSpan)
         let bottom = max(-89.9, home.lat - Self.latitudeSpan)
         do {
-            return try await window(file: step.file, layout: layout, total: total, latMax: top, latMin: bottom)
+            return try await window(file: step.file, layout: layout, total: total, latMax: top, latMin: bottom,
+                                    reference: reference)
         } catch F5LENError.layoutChanged {
             let fresh = try await self.layout(file: step.file)
-            return try await window(file: step.file, layout: fresh.layout, total: fresh.total, latMax: top, latMin: bottom)
+            return try await window(file: step.file, layout: fresh.layout, total: fresh.total, latMax: top, latMin: bottom,
+                                    reference: reference)
         }
     }
 }

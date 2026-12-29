@@ -47,6 +47,8 @@ final class FakeServer: HTTPClient, @unchecked Sendable {
     let page: String
     let file: Data
     let honoursRanges: Bool
+    /// Last-Modified by file name
+    var modified: [String: String] = [:]
 
     init(page: String, file: Data, honoursRanges: Bool = true) {
         self.page = page
@@ -59,8 +61,9 @@ final class FakeServer: HTTPClient, @unchecked Sendable {
             return HTTPResult(status: 200, headers: [:], body: Data(page.utf8))
         }
         if let r = range, honoursRanges {
-            return HTTPResult(status: 206, headers: ["content-range": "bytes \(r.lowerBound)-\(r.upperBound - 1)/\(file.count)"],
-                              body: file.subdata(in: r))
+            var headers = ["content-range": "bytes \(r.lowerBound)-\(r.upperBound - 1)/\(file.count)"]
+            if let m = modified[url.lastPathComponent] { headers["last-modified"] = m }
+            return HTTPResult(status: 206, headers: headers, body: file.subdata(in: r))
         }
         return HTTPResult(status: 200, headers: [:], body: file)
     }
@@ -221,6 +224,27 @@ final class DXCoreTests: XCTestCase {
         XCTAssertEqual(minsk.level, .none)
         XCTAssertEqual(a.peak?.value, 80)
         XCTAssertTrue(Wording.headline(a).contains("lygis stiprus"))
+    }
+
+    func testLeftoverOfAnOlderRunIsRefused() async throws {
+        let file = world { _, _ in 50 }
+        let server = FakeServer(page: "", file: file)
+        server.modified = ["new.tif": "Mon, 28 Dec 2026 18:49:03 GMT", "also.tif": "Mon, 28 Dec 2026 18:55:10 GMT",
+                           "old.tif": "Mon, 14 Dec 2026 18:50:00 GMT"]
+        let client = F5LENClient(http: server)
+        let info = try await client.layout(file: "new.tif")
+        let ref = try XCTUnwrap(info.modified)
+        XCTAssertEqual(ref.timeIntervalSince1970, 1_798_483_743, accuracy: 1)
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        _ = try await client.window(for: ForecastStep(file: "also.tif", time: t), around: home,
+                                    layout: info.layout, total: info.total, reference: ref)
+        do {
+            _ = try await client.window(for: ForecastStep(file: "old.tif", time: t), around: home,
+                                        layout: info.layout, total: info.total, reference: ref)
+            XCTFail("the old file was accepted")
+        } catch {
+            XCTAssertEqual(error as? F5LENError, .stale)
+        }
     }
 
     func testWording() {

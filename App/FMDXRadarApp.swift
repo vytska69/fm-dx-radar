@@ -4,6 +4,7 @@ import DXCore
 @main
 struct FMDXRadarApp: App {
     @StateObject private var store = Store()
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -16,9 +17,9 @@ struct FMDXRadarApp: App {
                     .tabItem { Label("Nustatymai", systemImage: "gearshape") }
             }
             .environmentObject(store)
-            .onAppear {
-                let old = store.snapshot.map { Date().timeIntervalSince($0.fetched) > 3 * 3600 } ?? true
-                if old { store.refresh() }
+            .onAppear { store.wake() }
+            .onChange(of: phase) { p in
+                if p == .active { store.wake() }
             }
         }
     }
