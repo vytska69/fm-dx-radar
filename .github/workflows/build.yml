@@ -13,17 +13,12 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  build:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Core tests
         run: swift test --package-path DXCore
-
-  app:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
       - name: Project
         run: |
           which xcodegen || brew install xcodegen
