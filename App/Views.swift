@@ -131,7 +131,7 @@ struct SettingsView: View {
                         .keyboardType(.numbersAndPunctuation)
                         .accessibilityLabel("Ilguma laipsniais")
                     Button("Išsaugoti vietą ir atnaujinti") {
-                        guard let a = parse(lat), let o = parse(lon), a >= -55, a <= 55.99 + 0.01, o >= -180, o <= 180 else {
+                        guard let a = parse(lat), let o = parse(lon), a >= -55, a <= 56, o >= -180, o <= 180 else {
                             message = "Netinkamos koordinatės. Platuma turi būti tarp minus 55 ir 56, ilguma tarp minus 180 ir 180."
                             store.say(message)
                             return
