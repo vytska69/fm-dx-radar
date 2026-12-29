@@ -180,6 +180,9 @@ struct SettingsView: View {
                         Text(message)
                     }
                 }
+                Section("Versija") {
+                    Text("Programėlės versija \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "nežinoma").")
+                }
                 Section("Apie duomenis") {
                     Text("Skaičiai imami iš F5LEN pasaulinės lūžio rodiklio prognozės, tropo.f5len.org. Ji atnaujinama keturis kartus per parą ir siekia apie penkias dienas.")
                     Text("Lygių ribos yra F5LEN žemėlapio spalvų ribos: 45, 55, 60, 70, 110 ir 157. Žodinius lygių pavadinimus sugalvojo ši programėlė, ne F5LEN.")
