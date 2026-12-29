@@ -15,3 +15,26 @@ jobs:
       - uses: actions/checkout@v4
       - name: Core tests
         run: swift test --package-path DXCore
+
+  app:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Project
+        run: |
+          which xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -project FMDXRadar.xcodeproj -scheme FMDXRadar -configuration Release \
+            -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -n 80
+      - name: Package
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/FMDXRadar.app Payload/
+          zip -qry FMDXRadar-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FMDXRadar-unsigned
+          path: FMDXRadar-unsigned.ipa

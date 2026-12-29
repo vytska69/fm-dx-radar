@@ -1,0 +1,31 @@
+name: FMDXRadar
+options:
+  bundleIdPrefix: lt.fmdx
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  DXCore:
+    path: DXCore
+targets:
+  FMDXRadar:
+    type: application
+    platform: iOS
+    sources:
+      - App
+    dependencies:
+      - package: DXCore
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: FM DX
+        CFBundleDevelopmentRegion: lt
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: lt.fmdx.radar
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
