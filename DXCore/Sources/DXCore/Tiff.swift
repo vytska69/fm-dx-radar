@@ -187,8 +187,13 @@ public enum Tiff {
     }
 }
 
+/// Anything that gives a number for a place
+public protocol Field {
+    func value(at c: Coordinate) -> Float?
+}
+
 /// Some whole rows of a grid, kept as the bytes that came from the file
-public struct GridWindow: Sendable {
+public struct GridWindow: Field, Sendable {
     public let firstRow: Int
     public let rowCount: Int
     public let width: Int

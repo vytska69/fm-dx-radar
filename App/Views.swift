@@ -17,6 +17,9 @@ struct StatusSection: View {
             if let n = store.locationNote {
                 Text(n)
             }
+            if let n = store.hepburnNote {
+                Text(n)
+            }
             if let s = store.snapshot {
                 Text("Šaltinis: F5LEN. Duomenys atsisiųsti \(Wording.age(since: s.fetched))")
             } else if !store.busy {
@@ -35,7 +38,7 @@ struct StepRows: View {
             Text(Wording.headline(a))
             Text(Wording.home(a))
             if let p = a.peak {
-                Text(Wording.peak(p))
+                Text(Wording.peak(p, thresholds: a.thresholds))
             }
         }
         Section("Kryptys") {
@@ -59,13 +62,20 @@ struct NowView: View {
             List {
                 StatusSection()
                 if let c = store.current {
-                    Section("Laikas") {
+                    Section("F5LEN laikas") {
                         Text(Wording.time(c.step.time))
                     }
                     StepRows(a: c)
                 }
+                Section("Hepburn dabar") {
+                    if let h = store.current(store.hepburn) {
+                        NavigationLink(Wording.row(h)) { StepView(a: h) }
+                    } else {
+                        Text(store.hepburnNote ?? "Hepburn duomenų dar nėra.")
+                    }
+                }
                 if store.snapshot != nil {
-                    Section("Geriausi laikai per artimiausias dienas") {
+                    Section("Geriausi laikai per artimiausias dienas pagal F5LEN") {
                         if store.bestTimes.isEmpty {
                             Text("Per visą prognozės laiką pagerėjimo nenumatoma.")
                         } else {
@@ -84,13 +94,25 @@ struct NowView: View {
 
 struct ForecastView: View {
     @EnvironmentObject var store: Store
+    @State private var source = 0
 
     var body: some View {
         NavigationStack {
             List {
                 StatusSection()
-                Section("Visi prognozės žingsniai") {
-                    ForEach(store.upcoming) { a in
+                Section("Šaltinis") {
+                    Picker("Šaltinis", selection: $source) {
+                        Text("F5LEN").tag(0)
+                        Text("Hepburn").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Section(source == 0 ? "F5LEN prognozės žingsniai" : "Hepburn prognozės žingsniai") {
+                    let steps = source == 0 ? store.upcoming : store.upcoming(store.hepburn)
+                    if steps.isEmpty {
+                        Text(source == 0 ? "F5LEN duomenų nėra." : (store.hepburnNote ?? "Hepburn duomenų nėra."))
+                    }
+                    ForEach(steps) { a in
                         NavigationLink(Wording.row(a)) { StepView(a: a) }
                     }
                 }
@@ -164,6 +186,12 @@ struct SettingsView: View {
                     Text("Kryptis laikoma gera iki to atstumo, kuriame trys ketvirtadaliai kelio pasiekia nurodytą lygį.")
                     Text("Tai prognozė, ne stebėjimas. Naudojama tik asmeniškai.")
                     Link("Atidaryti F5LEN puslapį", destination: F5LENClient.pageURL)
+                }
+                Section("Apie Hepburn duomenis") {
+                    Text("Hepburn Tropo Index žemėlapių autorius yra William Hepburn, DX Info Centre, dxinfocentre.com. Programėlė atsisiunčia Rytų Europos žemėlapius ir iš spalvų nustato indeksą tavo vietai ir kryptims.")
+                    Text("Kol kas pažįstu tris spalvas: indeksus 1, 2 ir 3. Ryškesnės spalvos skaitomos kaip indeksas 4, nors tikras indeksas gali būti didesnis.")
+                    Text("Lygių žodžiai: indeksas 1 ir 2 silpnas, 3 vidutinis, 4 geras, 5 ir 6 stiprus, 7 ir 8 labai stiprus, nuo 9 ypač stiprus.")
+                    Link("Atidaryti Hepburn puslapį", destination: HepburnMap.pageURL)
                 }
             }
             .navigationTitle("Nustatymai")

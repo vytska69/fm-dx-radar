@@ -7,9 +7,9 @@ public enum TropoLevel: Int, Codable, Comparable, CaseIterable, Sendable {
 
     public static let thresholds: [Float] = [45, 55, 60, 70, 110, 157]
 
-    public init(value: Float) {
+    public init(value: Float, thresholds: [Float] = TropoLevel.thresholds) {
         var n = 0
-        for t in Self.thresholds where value >= t { n += 1 }
+        for t in thresholds.prefix(6) where value >= t { n += 1 }
         self = TropoLevel(rawValue: n) ?? .none
     }
 
@@ -76,9 +76,15 @@ public struct StepAnalysis: Codable, Hashable, Sendable, Identifiable {
     public var directions: [DirectionResult]
     public var places: [PlaceResult]
     public var peak: Peak?
+    /// Level limits of the source; nil means those of F5LEN
+    public var scale: [Float]?
     public var id: String { step.file }
 
-    public init(step: ForecastStep, home: Float?, directions: [DirectionResult], places: [PlaceResult], peak: Peak?) {
+    public var thresholds: [Float] { scale ?? TropoLevel.thresholds }
+
+    public init(step: ForecastStep, home: Float?, directions: [DirectionResult], places: [PlaceResult], peak: Peak?,
+                scale: [Float]? = nil) {
+        self.scale = scale
         self.step = step
         self.home = home
         self.directions = directions
@@ -105,7 +111,7 @@ public enum Analyzer {
 
     /// The value that three quarters of the samples along a great circle path reach or exceed.
     /// nil when the path leaves the data.
-    public static func typical(_ w: GridWindow, from a: Coordinate, bearing: Double, distanceKm: Double) -> Float? {
+    public static func typical<F: Field>(_ w: F, from a: Coordinate, bearing: Double, distanceKm: Double) -> Float? {
         var values: [Float] = []
         var d = 0.0
         while d <= distanceKm + 0.001 {
@@ -118,11 +124,12 @@ public enum Analyzer {
         return values[values.count / 4]
     }
 
-    public static func direction(_ w: GridWindow, home: Coordinate, sector: Int) -> DirectionResult {
+    public static func direction<F: Field>(_ w: F, home: Coordinate, sector: Int,
+                                           thresholds: [Float] = TropoLevel.thresholds) -> DirectionResult {
         var best = DirectionResult(sector: sector, level: .none, reachKm: 0, typical: nil)
         for reach in reachesKm {
             guard let t = typical(w, from: home, bearing: Double(sector) * 45, distanceKm: Double(reach)) else { break }
-            let level = TropoLevel(value: t)
+            let level = TropoLevel(value: t, thresholds: thresholds)
             if best.typical == nil { best.typical = t }
             if level > .none, level >= best.level {
                 best = DirectionResult(sector: sector, level: level, reachKm: reach, typical: t)
@@ -131,23 +138,30 @@ public enum Analyzer {
         return best
     }
 
-    public static func peak(_ w: GridWindow, home: Coordinate, places: [Place]) -> Peak? {
+    /// The highest value on a quarter degree grid around home; of equal ones the nearest
+    public static func peak<F: Field>(_ w: F, home: Coordinate, places: [Place]) -> Peak? {
+        let step = 0.25
         let latSpan = peakRadiusKm / 111.0
         var bestValue: Float = -Float.infinity
+        var bestDistance = Double.infinity
         var bestPoint: Coordinate?
-        for row in w.firstRow ..< (w.firstRow + w.rowCount) {
-            let lat = w.lat(ofRow: row)
-            guard abs(lat - home.lat) <= latSpan else { continue }
+        var lat = ((home.lat - latSpan) / step).rounded() * step
+        while lat <= home.lat + latSpan {
             let lonSpan = min(180.0, latSpan / max(0.05, cos(lat * Double.pi / 180)))
-            var lon = home.lon - lonSpan
+            var lon = ((home.lon - lonSpan) / step).rounded() * step
             while lon <= home.lon + lonSpan {
                 let c = Coordinate(lat: lat, lon: lon)
-                if let v = w.value(at: c), v > bestValue, Geo.distanceKm(home, c) <= peakRadiusKm {
-                    bestValue = v
-                    bestPoint = c
+                if let v = w.value(at: c), v >= bestValue {
+                    let d = Geo.distanceKm(home, c)
+                    if d <= peakRadiusKm, v > bestValue || d < bestDistance {
+                        bestValue = v
+                        bestDistance = d
+                        bestPoint = c
+                    }
                 }
-                lon += w.scaleX
+                lon += step
             }
+            lat += step
         }
         guard let point = bestPoint else { return nil }
         var near: String?
@@ -163,10 +177,12 @@ public enum Analyzer {
                     sector: Geo.sector(ofBearing: Geo.bearing(from: home, to: point)), near: near)
     }
 
-    public static func analyze(step: ForecastStep, window w: GridWindow, home: Coordinate, places: [Place]) -> StepAnalysis {
+    public static func analyze<F: Field>(step: ForecastStep, window w: F, home: Coordinate, places: [Place],
+                                         scale: [Float]? = nil) -> StepAnalysis {
+        let thresholds = scale ?? TropoLevel.thresholds
         var directions: [DirectionResult] = []
         for sector in 0 ..< 8 {
-            directions.append(direction(w, home: home, sector: sector))
+            directions.append(direction(w, home: home, sector: sector, thresholds: thresholds))
         }
         var found: [PlaceResult] = []
         for p in places {
@@ -175,7 +191,7 @@ public enum Analyzer {
             let b = Geo.bearing(from: home, to: p.coordinate)
             guard let t = typical(w, from: home, bearing: b, distanceKm: d) else { continue }
             found.append(PlaceResult(name: p.name, genitive: p.genitive, distanceKm: d, sector: Geo.sector(ofBearing: b),
-                                     level: TropoLevel(value: t), typical: t))
+                                     level: TropoLevel(value: t, thresholds: thresholds), typical: t))
         }
         found.sort { a, b in
             if a.level != b.level { return a.level > b.level }
@@ -183,6 +199,6 @@ public enum Analyzer {
             return a.distanceKm < b.distanceKm
         }
         return StepAnalysis(step: step, home: w.value(at: home), directions: directions, places: found,
-                            peak: peak(w, home: home, places: places))
+                            peak: peak(w, home: home, places: places), scale: scale)
     }
 }

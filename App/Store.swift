@@ -12,6 +12,9 @@ struct Snapshot: Codable {
 @MainActor
 final class Store: ObservableObject {
     @Published var snapshot: Snapshot?
+    /// The same analysis made from the Hepburn maps
+    @Published var hepburn: Snapshot?
+    @Published var hepburnNote: String?
     @Published var busy = false
     @Published var progress = ""
     @Published var error: String?
@@ -38,6 +41,10 @@ final class Store: ObservableObject {
            let saved = try? JSONDecoder().decode(Snapshot.self, from: data) {
             snapshot = saved
         }
+        if let data = try? Data(contentsOf: Self.hepburnURL),
+           let saved = try? JSONDecoder().decode(Snapshot.self, from: data) {
+            hepburn = saved
+        }
     }
 
     static var cacheURL: URL {
@@ -53,6 +60,86 @@ final class Store: ObservableObject {
     }
 
     /// A place typed in by hand; turns the phone's own location off
+    static var hepburnURL: URL {
+        cacheURL.deletingLastPathComponent().appendingPathComponent("hepburn.json")
+    }
+
+    func upcoming(_ s: Snapshot?) -> [StepAnalysis] {
+        guard let s = s else { return [] }
+        let limit = Date().addingTimeInterval(-1.5 * 3600)
+        return s.steps.filter { $0.step.time >= limit }.sorted { $0.step.time < $1.step.time }
+    }
+
+    func current(_ s: Snapshot?) -> StepAnalysis? {
+        let now = Date()
+        return upcoming(s).min { abs($0.step.time.timeIntervalSince(now)) < abs($1.step.time.timeIntervalSince(now)) }
+    }
+
+    /// Downloads the Hepburn maps one by one and reads them; never throws, says what went wrong in `hepburnNote`
+    private func loadHepburn(home: Coordinate) async {
+        hepburnNote = nil
+        if let s = hepburn, Geo.distanceKm(s.home, home) > 30 {
+            hepburn = nil
+            try? FileManager.default.removeItem(at: Self.hepburnURL)
+        }
+        guard (41.0 ... 70.0).contains(home.lat), (14.0 ... 67.0).contains(home.lon) else {
+            hepburnNote = "Hepburn Rytų Europos žemėlapis tavo vietos neapima."
+            return
+        }
+        var done: [StepAnalysis] = []
+        var failed = 0
+        var unread = 0
+        let hours = HepburnMap.hours
+        for (i, hour) in hours.enumerated() {
+            if Task.isCancelled { return }
+            progress = "Hepburn žemėlapis \(i + 1) iš \(hours.count)."
+            do {
+                var request = URLRequest(url: HepburnMap.url(hour: hour), cachePolicy: .reloadIgnoringLocalCacheData,
+                                         timeoutInterval: 60)
+                request.setValue("image/png,image/*", forHTTPHeaderField: "Accept")
+                let (data, _) = try await URLSession.shared.data(for: request)
+                let file = HepburnMap.file(hour: hour)
+                let result: StepAnalysis? = try await Task.detached(priority: .userInitiated) {
+                    let decoded = try HepburnImage.decode(data)
+                    guard let time = HepburnMap.validTime(title: decoded.title) else { return nil }
+                    return Analyzer.analyze(step: ForecastStep(file: file, time: time), window: decoded.map, home: home,
+                                            places: Places.all, scale: HepburnMap.thresholds)
+                }.value
+                if let a = result {
+                    if !done.contains(where: { $0.step.time == a.step.time }) { done.append(a) }
+                } else {
+                    unread += 1
+                }
+            } catch let e as HepburnError {
+                // the very first answer tells whether the site lets the phone in at all
+                if i == 0 {
+                    hepburnNote = e.errorDescription
+                    return
+                }
+                failed += 1
+            } catch {
+                if i == 0 {
+                    hepburnNote = "Hepburn žemėlapio atsisiųsti nepavyko. \(error.localizedDescription)"
+                    return
+                }
+                failed += 1
+            }
+        }
+        if Task.isCancelled { return }
+        guard !done.isEmpty else {
+            hepburnNote = "Hepburn žemėlapiai atsisiųsti, bet nepavyko perskaityti jų laiko."
+            return
+        }
+        let fresh = Snapshot(fetched: Date(), home: home, steps: done)
+        hepburn = fresh
+        if let data = try? JSONEncoder().encode(fresh) {
+            try? data.write(to: Self.hepburnURL, options: .atomic)
+        }
+        if failed + unread > 0 {
+            hepburnNote = "Hepburn: nepavyko perskaityti \(failed + unread) iš \(hours.count) žemėlapių."
+        }
+    }
+
     func setHome(_ c: Coordinate) {
         saveHome(c)
         setUseLocation(false)
@@ -153,23 +240,32 @@ final class Store: ObservableObject {
             if let data = try? JSONEncoder().encode(fresh) {
                 try? data.write(to: Self.cacheURL, options: .atomic)
             }
+            await loadHepburn(home: home)
+            if Task.isCancelled { return }
             busy = false
             progress = ""
             if failed > 0 {
                 error = "Nepavyko atsisiųsti \(failed) iš \(steps.count) prognozės žingsnių."
             }
             var spoken = "Prognozė atnaujinta."
-            if let c = current { spoken += " " + Wording.headline(c) }
+            if let c = current { spoken += " F5LEN: " + Wording.headline(c) }
+            if let h = current(hepburn) { spoken += " Hepburn: " + Wording.headline(h) }
+            if let n = hepburnNote { spoken += " " + n }
             if let n = locationNote { spoken += " " + n }
             if let e = error { spoken += " " + e }
             say(spoken)
         } catch {
             if Task.isCancelled { return }
+            let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            self.error = "F5LEN atnaujinti nepavyko. \(text)"
+            await loadHepburn(home: home)
+            if Task.isCancelled { return }
             busy = false
             progress = ""
-            let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            self.error = "Atnaujinti nepavyko. \(text)"
-            say(self.error ?? "")
+            var spoken = self.error ?? ""
+            if let h = current(hepburn) { spoken += " Hepburn: " + Wording.headline(h) }
+            if let n = hepburnNote { spoken += " " + n }
+            say(spoken)
         }
     }
 }

@@ -247,6 +247,68 @@ final class DXCoreTests: XCTestCase {
         }
     }
 
+    /// A map of the real size: background everywhere, one painted block, one white line through it
+    func hepburn(index colour: (UInt8, UInt8, UInt8), lon: ClosedRange<Double>, lat: ClosedRange<Double>) throws -> HepburnMap {
+        var px = [UInt8](repeating: 20, count: HepburnMap.width * HepburnMap.height * 4)
+        let a = HepburnMap.pixel(for: Coordinate(lat: lat.upperBound, lon: lon.lowerBound))
+        let b = HepburnMap.pixel(for: Coordinate(lat: lat.lowerBound, lon: lon.upperBound))
+        for y in a.y ... b.y {
+            for x in a.x ... b.x {
+                let i = (y * HepburnMap.width + x) * 4
+                let line = x == (a.x + b.x) / 2
+                px[i] = line ? 255 : colour.0
+                px[i + 1] = line ? 255 : colour.1
+                px[i + 2] = line ? 255 : colour.2
+            }
+        }
+        return try HepburnMap(width: HepburnMap.width, height: HepburnMap.height, rgba: Data(px))
+    }
+
+    func testHepburnPixelsAndIndex() throws {
+        let p = HepburnMap.pixel(for: Coordinate(lat: 69, lon: 15))
+        XCTAssertEqual(p.x, 73)
+        XCTAssertEqual(p.y, 111)
+        let q = HepburnMap.pixel(for: Coordinate(lat: 42, lon: 65))
+        XCTAssertEqual(q.x, 843)
+        XCTAssertEqual(q.y, 610)
+        let m = try hepburn(index: (51, 119, 255), lon: 16 ... 22, lat: 52 ... 58)
+        XCTAssertEqual(m.value(at: Coordinate(lat: 55, lon: 17)), 2)
+        // on the white line the neighbour's colour counts
+        XCTAssertEqual(m.value(at: Coordinate(lat: 55, lon: 19)), 2)
+        XCTAssertEqual(m.value(at: home), 0)
+        XCTAssertNil(m.value(at: Coordinate(lat: 55, lon: 5)))
+        XCTAssertNil(m.value(at: Coordinate(lat: 30, lon: 20)))
+        let odd = try hepburn(index: (255, 60, 0), lon: 16 ... 22, lat: 52 ... 58)
+        XCTAssertEqual(odd.value(at: Coordinate(lat: 55, lon: 17)), 4)
+        XCTAssertThrowsError(try HepburnMap(width: 10, height: 10, rgba: Data(count: 400)))
+        XCTAssertEqual(HepburnMap.file(hour: 6), "eeu006.png")
+        XCTAssertFalse(HepburnMap.isPNG(Data("<html>One moment".utf8)))
+    }
+
+    func testHepburnAnalysis() throws {
+        let m = try hepburn(index: (2, 208, 161), lon: 14 ... 22.5, lat: 50 ... 60)
+        let step = ForecastStep(file: "eeu006.png", time: Date(timeIntervalSince1970: 1_800_000_000))
+        let a = Analyzer.analyze(step: step, window: m, home: home, places: Places.all, scale: HepburnMap.thresholds)
+        XCTAssertEqual(a.home, 0)
+        XCTAssertEqual(a.directions[6].level, .moderate)
+        XCTAssertEqual(a.directions[2].level, .none)
+        XCTAssertEqual(a.peak?.value, 3)
+        XCTAssertTrue(Wording.home(a).contains("pagerėjimo nėra"))
+    }
+
+    func testHepburnTitleTime() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = utc.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 3))!
+        let d = try XCTUnwrap(HepburnMap.validTime(title: "Hepburn Tropo Index Valid 1800 UTC Mon Dec 28 Eastern Europe", now: now))
+        let c = utc.dateComponents([.year, .month, .day, .hour], from: d)
+        XCTAssertEqual(c.year, 2026)
+        XCTAssertEqual(c.month, 12)
+        XCTAssertEqual(c.day, 28)
+        XCTAssertEqual(c.hour, 18)
+        XCTAssertNil(HepburnMap.validTime(title: "COPYRIGHT 2026 WILLIAM R HEPBURN", now: now))
+    }
+
     func testWording() {
         let zone = TimeZone(identifier: "Europe/Vilnius")!
         var utc = Calendar(identifier: .gregorian)

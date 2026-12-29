@@ -29,7 +29,7 @@ public enum Wording {
 
     public static func home(_ a: StepAnalysis) -> String {
         guard let v = a.home else { return "Tavo vietai duomenų nėra." }
-        let l = TropoLevel(value: v)
+        let l = TropoLevel(value: v, thresholds: a.thresholds)
         if l == .none { return "Tavo vietoje reikšmė \(number(v)), pagerėjimo nėra." }
         return "Tavo vietoje reikšmė \(number(v)), lygis \(level(l))."
     }
@@ -49,8 +49,8 @@ public enum Wording {
         return "\(where_): lygis \(level(p.level)), reikšmė apie \(number(p.typical))."
     }
 
-    public static func peak(_ p: Peak) -> String {
-        let l = TropoLevel(value: p.value)
+    public static func peak(_ p: Peak, thresholds: [Float] = TropoLevel.thresholds) -> String {
+        let l = TropoLevel(value: p.value, thresholds: thresholds)
         var s = "Didžiausia reikšmė 1000 km spinduliu yra \(number(p.value)), \(l == .none ? level(l) : "lygis " + level(l)). "
         if p.distanceKm < 5 {
             s += "Ji yra tavo vietoje"
