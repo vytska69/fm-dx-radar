@@ -1,0 +1,90 @@
+import Foundation
+
+/// Everything the app says, in Lithuanian, written to be heard rather than seen
+public enum Wording {
+    public static func level(_ l: TropoLevel) -> String {
+        switch l {
+        case .none: return "pagerėjimo nėra"
+        case .weak: return "silpnas"
+        case .moderate: return "vidutinis"
+        case .good: return "geras"
+        case .strong: return "stiprus"
+        case .veryStrong: return "labai stiprus"
+        case .duct: return "ypač stiprus, ductas"
+        }
+    }
+
+    public static let sectorNames = ["Šiaurė", "Šiaurės rytai", "Rytai", "Pietryčiai", "Pietūs", "Pietvakariai", "Vakarai", "Šiaurės vakarai"]
+    public static let sectorTowards = ["į šiaurę", "į šiaurės rytus", "į rytus", "į pietryčius", "į pietus", "į pietvakarius", "į vakarus", "į šiaurės vakarus"]
+
+    static func sectorIndex(_ s: Int) -> Int { ((s % 8) + 8) % 8 }
+
+    public static func km(_ d: Double) -> String {
+        "\(Int((d / 10).rounded()) * 10) km"
+    }
+
+    public static func number(_ v: Float) -> String {
+        "\(Int(v.rounded()))"
+    }
+
+    public static func home(_ a: StepAnalysis) -> String {
+        guard let v = a.home else { return "Tavo vietai duomenų nėra." }
+        let l = TropoLevel(value: v)
+        if l == .none { return "Tavo vietoje reikšmė \(number(v)), pagerėjimo nėra." }
+        return "Tavo vietoje reikšmė \(number(v)), lygis \(level(l))."
+    }
+
+    public static func direction(_ d: DirectionResult) -> String {
+        let name = sectorNames[sectorIndex(d.sector)]
+        if d.level == .none {
+            if let t = d.typical { return "\(name): pagerėjimo nėra, reikšmė apie \(number(t))." }
+            return "\(name): duomenų nėra."
+        }
+        return "\(name): lygis \(level(d.level)) iki \(d.reachKm) km."
+    }
+
+    public static func place(_ p: PlaceResult) -> String {
+        let where_ = "Iki \(p.genitive), \(km(p.distanceKm)) \(sectorTowards[sectorIndex(p.sector)])"
+        if p.level == .none { return "\(where_): pagerėjimo nėra, reikšmė apie \(number(p.typical))." }
+        return "\(where_): lygis \(level(p.level)), reikšmė apie \(number(p.typical))."
+    }
+
+    public static func peak(_ p: Peak) -> String {
+        var s = "Didžiausia reikšmė per 1000 km yra \(number(p.value)), \(level(TropoLevel(value: p.value))). "
+        s += "Ji yra už \(km(p.distanceKm)) \(sectorTowards[sectorIndex(p.sector)])"
+        if let n = p.near { s += ", netoli \(n)" }
+        return s + "."
+    }
+
+    /// One sentence about the best direction
+    public static func headline(_ a: StepAnalysis) -> String {
+        guard let b = a.best, b.level > .none else { return "Pagerėjimo nėra nė viena kryptimi." }
+        return "Geriausia kryptis \(sectorTowards[sectorIndex(b.sector)]): lygis \(level(b.level)) iki \(b.reachKm) km."
+    }
+
+    static func formatter(_ format: String, _ zone: TimeZone) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "lt_LT")
+        f.timeZone = zone
+        f.dateFormat = format
+        return f
+    }
+
+    /// "antradienis, gruodžio 29 d., 21 val."
+    public static func time(_ d: Date, zone: TimeZone = .current) -> String {
+        formatter("EEEE, MMMM d 'd.', H 'val.'", zone).string(from: d)
+    }
+
+    public static func row(_ a: StepAnalysis, zone: TimeZone = .current) -> String {
+        "\(time(a.step.time, zone: zone)). \(headline(a))"
+    }
+
+    public static func age(since: Date, now: Date = Date()) -> String {
+        let minutes = max(0, Int(now.timeIntervalSince(since) / 60))
+        if minutes < 1 { return "ką tik" }
+        if minutes < 60 { return "prieš \(minutes) min." }
+        let hours = minutes / 60
+        if hours < 48 { return "prieš \(hours) val. \(minutes % 60) min." }
+        return "prieš \(hours / 24) d."
+    }
+}

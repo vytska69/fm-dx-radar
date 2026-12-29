@@ -1,0 +1,238 @@
+import XCTest
+@testable import DXCore
+
+/// A small uncompressed float GeoTIFF: 8 byte header, rows, directory, tables
+func makeTiff(width: Int, height: Int, originLon: Double, originLat: Double, scale: Double,
+              value: (Int, Int) -> Float) -> Data {
+    var d = Data()
+    func u16(_ v: Int) { d.append(UInt8(v & 255)); d.append(UInt8((v >> 8) & 255)) }
+    func u32(_ v: Int) { for i in 0 ..< 4 { d.append(UInt8((v >> (8 * i)) & 255)) } }
+    func f64(_ v: Double) { let b = v.bitPattern; for i in 0 ..< 8 { d.append(UInt8((b >> UInt64(8 * i)) & 255)) } }
+    let rowBytes = width * 4
+    let ifd = 8 + rowBytes * height
+    d.append(contentsOf: [0x49, 0x49, 42, 0])
+    u32(ifd)
+    for r in 0 ..< height {
+        for c in 0 ..< width {
+            let b = value(r, c).bitPattern
+            for i in 0 ..< 4 { d.append(UInt8((b >> UInt32(8 * i)) & 255)) }
+        }
+    }
+    let entries = 10
+    let tables = ifd + 2 + entries * 12 + 4
+    let offsetsAt = tables
+    let scaleAt = offsetsAt + height * 4
+    let tieAt = scaleAt + 24
+    func short(_ tag: Int, _ v: Int) { u16(tag); u16(3); u32(1); u16(v); u16(0) }
+    u16(entries)
+    short(256, width)
+    short(257, height)
+    short(258, 32)
+    short(259, 1)
+    u16(273); u16(4); u32(height); u32(offsetsAt)
+    short(277, 1)
+    short(278, 1)
+    short(339, 3)
+    u16(33550); u16(12); u32(3); u32(scaleAt)
+    u16(33922); u16(12); u32(6); u32(tieAt)
+    u32(0)
+    for r in 0 ..< height { u32(8 + r * rowBytes) }
+    f64(scale); f64(scale); f64(0)
+    f64(0); f64(0); f64(0); f64(originLon); f64(originLat); f64(0)
+    return d
+}
+
+/// Serves one file the way the real server does, with byte ranges
+final class FakeServer: HTTPClient, @unchecked Sendable {
+    let page: String
+    let file: Data
+    let honoursRanges: Bool
+
+    init(page: String, file: Data, honoursRanges: Bool = true) {
+        self.page = page
+        self.file = file
+        self.honoursRanges = honoursRanges
+    }
+
+    func get(_ url: URL, range: Range<Int>?) async throws -> HTTPResult {
+        if url == F5LENClient.pageURL {
+            return HTTPResult(status: 200, headers: [:], body: Data(page.utf8))
+        }
+        if let r = range, honoursRanges {
+            return HTTPResult(status: 206, headers: ["content-range": "bytes \(r.lowerBound)-\(r.upperBound - 1)/\(file.count)"],
+                              body: file.subdata(in: r))
+        }
+        return HTTPResult(status: 200, headers: [:], body: file)
+    }
+}
+
+final class DXCoreTests: XCTestCase {
+    let home = Coordinate(lat: 54.749, lon: 23.49)
+
+    func testDistanceAndBearing() {
+        let vilnius = Coordinate(lat: 54.687, lon: 25.28)
+        let kaunas = Coordinate(lat: 54.898, lon: 23.904)
+        XCTAssertEqual(Geo.distanceKm(vilnius, kaunas), 91.5, accuracy: 3)
+        let p = Geo.destination(from: home, bearing: 300, distanceKm: 500)
+        XCTAssertEqual(Geo.distanceKm(home, p), 500, accuracy: 0.5)
+        XCTAssertEqual(Geo.bearing(from: home, to: p), 300, accuracy: 0.5)
+    }
+
+    func testSectors() {
+        XCTAssertEqual(Geo.sector(ofBearing: 0), 0)
+        XCTAssertEqual(Geo.sector(ofBearing: 350), 0)
+        XCTAssertEqual(Geo.sector(ofBearing: 44), 1)
+        XCTAssertEqual(Geo.sector(ofBearing: 270), 6)
+        XCTAssertEqual(Geo.sector(ofBearing: 315), 7)
+        XCTAssertEqual(Geo.sector(ofBearing: 337.4), 7)
+        XCTAssertEqual(Geo.sector(ofBearing: 337.6), 0)
+    }
+
+    func testLevels() {
+        XCTAssertEqual(TropoLevel(value: 44.9), .none)
+        XCTAssertEqual(TropoLevel(value: 45), .weak)
+        XCTAssertEqual(TropoLevel(value: 59.9), .moderate)
+        XCTAssertEqual(TropoLevel(value: 60), .good)
+        XCTAssertEqual(TropoLevel(value: 109), .strong)
+        XCTAssertEqual(TropoLevel(value: 110), .veryStrong)
+        XCTAssertEqual(TropoLevel(value: 200), .duct)
+        XCTAssertTrue(TropoLevel.good > TropoLevel.weak)
+    }
+
+    func testTiffLayoutFromTailAndFromWholeFile() throws {
+        let file = makeTiff(width: 5, height: 4, originLon: -180.125, originLat: 70.125, scale: 0.25) { r, c in Float(r * 10 + c) }
+        let h = try Tiff.header(file.prefix(16))
+        XCTAssertTrue(h.littleEndian)
+        XCTAssertEqual(h.ifdOffset, 88)
+        let whole = try Tiff.layout(data: file, dataOffset: 0, ifdOffset: h.ifdOffset, littleEndian: true)
+        let tail = try Tiff.layout(data: file.subdata(in: 88 ..< file.count), dataOffset: 88, ifdOffset: 88, littleEndian: true)
+        XCTAssertEqual(whole, tail)
+        XCTAssertEqual(whole.width, 5)
+        XCTAssertEqual(whole.height, 4)
+        XCTAssertEqual(whole.stripOffsets, [8, 28, 48, 68])
+        XCTAssertEqual(whole.originLat, 70.125, accuracy: 1e-9)
+        XCTAssertEqual(whole.originLon, -180.125, accuracy: 1e-9)
+        XCTAssertEqual(whole.byteRange(rows: 1 ... 2), 28 ..< 68)
+        XCTAssertEqual(whole.row(forLat: 70), 0)
+        XCTAssertEqual(whole.row(forLat: 69.75), 1)
+        XCTAssertEqual(whole.row(forLat: -80), 3)
+        let w = try GridWindow(layout: whole, rows: 1 ... 2, raw: file.subdata(in: 28 ..< 68))
+        XCTAssertEqual(w.value(row: 1, column: 0), 10)
+        XCTAssertEqual(w.value(row: 2, column: 4), 24)
+        XCTAssertNil(w.value(row: 0, column: 0))
+        XCTAssertNil(w.value(row: 3, column: 0))
+        XCTAssertEqual(w.value(at: Coordinate(lat: 69.75, lon: -179.75)), 11)
+        XCTAssertEqual(w.lat(ofRow: 1), 69.75, accuracy: 1e-9)
+    }
+
+    func testTiffRejectsRubbish() {
+        XCTAssertThrowsError(try Tiff.header(Data([1, 2, 3, 4, 5, 6, 7, 8])))
+        XCTAssertThrowsError(try Tiff.header(Data([0x49, 0x49])))
+        XCTAssertThrowsError(try Tiff.layout(data: Data([0x49, 0x49, 42, 0]), dataOffset: 0, ifdOffset: 100, littleEndian: true))
+    }
+
+    func testParseSteps() {
+        let html = """
+        <select id="prev" onchange="choixlayer(this.value, 1)">
+        <option value="null">— Forecasts —</option>
+        <option value="ww30-00.tif">30-12-2026 at 00h UTC</option>
+        <option value="ww29-21.tif">29-12-2026 at 21h UTC</option>
+        <option value="ww01-03.tif">01-01-2027 at 03h UTC</option>
+        </select>
+        <select id="archives" onchange="choixlayer(this.value, 2)">
+        <option value="ww28-21.tif">28-12-2026 at 21h UTC</option>
+        </select>
+        """
+        let steps = F5LENClient.parseSteps(html: html)
+        XCTAssertEqual(steps.map { $0.file }, ["ww29-21.tif", "ww30-00.tif", "ww01-03.tif"])
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let c = utc.dateComponents([.year, .month, .day, .hour], from: steps[2].time)
+        XCTAssertEqual(c.year, 2027)
+        XCTAssertEqual(c.month, 1)
+        XCTAssertEqual(c.day, 1)
+        XCTAssertEqual(c.hour, 3)
+        XCTAssertTrue(F5LENClient.parseSteps(html: "<html></html>").isEmpty)
+    }
+
+    /// The world grid of the real files, with the value chosen per cell
+    func world(_ value: @escaping (Double, Double) -> Float) -> Data {
+        makeTiff(width: 1441, height: 561, originLon: -180.125, originLat: 70.125, scale: 0.25) { r, c in
+            value(70.0 - 0.25 * Double(r), -180.0 + 0.25 * Double(c))
+        }
+    }
+
+    func testClientReadsWindowWithRangesAndWithout() async throws {
+        let file = world { lat, lon in Float(lat) + Float(lon) / 1000 }
+        let page = "<select id=\"prev\"><option value=\"ww29-12.tif\">29-12-2026 at 12h UTC</option></select>"
+        for ranges in [true, false] {
+            let client = F5LENClient(http: FakeServer(page: page, file: file, honoursRanges: ranges))
+            let steps = try await client.steps(now: Date(timeIntervalSince1970: 0))
+            XCTAssertEqual(steps.count, 1)
+            let info = try await client.layout(file: steps[0].file)
+            XCTAssertEqual(info.total, file.count)
+            XCTAssertEqual(info.layout.width, 1441)
+            let w = try await client.window(for: steps[0], around: home, layout: info.layout, total: info.total)
+            let v = try XCTUnwrap(w.value(at: home))
+            XCTAssertEqual(v, 54.75 + 23.5 / 1000, accuracy: 0.01)
+            XCTAssertNotNil(w.value(at: Coordinate(lat: 66, lon: 10)))
+            XCTAssertNil(w.value(at: Coordinate(lat: 30, lon: 10)))
+        }
+    }
+
+    func testAnalysisOfUniformField() async throws {
+        let file = world { _, _ in 65 }
+        let client = F5LENClient(http: FakeServer(page: "", file: file))
+        let info = try await client.layout(file: "ww29-12.tif")
+        let step = ForecastStep(file: "ww29-12.tif", time: Date(timeIntervalSince1970: 1_800_000_000))
+        let w = try await client.window(for: step, around: home, layout: info.layout, total: info.total)
+        let a = Analyzer.analyze(step: step, window: w, home: home, places: Places.all)
+        XCTAssertEqual(a.home, 65)
+        XCTAssertEqual(a.directions.count, 8)
+        for d in a.directions {
+            XCTAssertEqual(d.level, .good)
+            XCTAssertEqual(d.reachKm, 1200)
+        }
+        XCTAssertFalse(a.places.isEmpty)
+        XCTAssertTrue(a.places.allSatisfy { $0.level == .good })
+        XCTAssertFalse(a.places.contains { $0.name == "Kaunas" })
+        XCTAssertEqual(a.peak?.value, 65)
+        XCTAssertEqual(a.score, 3 * 10_000 + 1200)
+    }
+
+    func testAnalysisFindsTheGoodSide() async throws {
+        // strong over the sea to the west, nothing to the east
+        let file = world { _, lon in lon < 22.0 ? 80 : 30 }
+        let client = F5LENClient(http: FakeServer(page: "", file: file))
+        let info = try await client.layout(file: "x.tif")
+        let step = ForecastStep(file: "x.tif", time: Date(timeIntervalSince1970: 1_800_000_000))
+        let w = try await client.window(for: step, around: home, layout: info.layout, total: info.total)
+        let a = Analyzer.analyze(step: step, window: w, home: home, places: Places.all)
+        XCTAssertEqual(a.home, 30)
+        XCTAssertEqual(a.directions[6].level, .strong)
+        XCTAssertGreaterThanOrEqual(a.directions[6].reachKm, 600)
+        XCTAssertEqual(a.directions[2].level, .none)
+        XCTAssertEqual(a.directions[2].reachKm, 0)
+        XCTAssertEqual(a.best?.sector, 6)
+        let gdansk = try XCTUnwrap(a.places.first { $0.name == "Gdanskas" })
+        let minsk = try XCTUnwrap(a.places.first { $0.name == "Minskas" })
+        XCTAssertEqual(gdansk.level, .strong)
+        XCTAssertEqual(minsk.level, .none)
+        XCTAssertEqual(a.peak?.value, 80)
+        XCTAssertTrue(Wording.headline(a).contains("į vakarus"))
+    }
+
+    func testWording() {
+        let zone = TimeZone(identifier: "Europe/Vilnius")!
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let d = utc.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 19))!
+        let t = Wording.time(d, zone: zone)
+        XCTAssertTrue(t.contains("21 val."), t)
+        XCTAssertTrue(t.contains("29 d."), t)
+        XCTAssertEqual(Wording.km(563), "560 km")
+        XCTAssertEqual(Wording.direction(DirectionResult(sector: 7, level: .good, reachKm: 700, typical: 62)),
+                       "Šiaurės vakarai: lygis geras iki 700 km.")
+        XCTAssertEqual(Wording.age(since: Date(timeIntervalSince1970: 0), now: Date(timeIntervalSince1970: 7800)), "prieš 2 val. 10 min.")
+    }
+}
