@@ -65,9 +65,10 @@ public struct HepburnMap: Field, Sendable {
     /// The index painted in one pixel; nil for a border line, a coast line or lettering
     func index(x: Int, y: Int) -> Float? {
         let i = (y * Self.width + x) * 4
-        let (r, g, b): (Int, Int, Int) = rgba.withUnsafeBytes { p in
-            (Int(p[i]), Int(p[i + 1]), Int(p[i + 2]))
-        }
+        let s = rgba.startIndex + i
+        let r = Int(rgba[s])
+        let g = Int(rgba[s + 1])
+        let b = Int(rgba[s + 2])
         for k in Self.known {
             let d = abs(r - k.r) + abs(g - k.g) + abs(b - k.b)
             if d <= 36 { return k.index }
