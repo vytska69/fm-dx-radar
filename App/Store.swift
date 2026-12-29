@@ -15,6 +15,9 @@ final class Store: ObservableObject {
     /// The same analysis made from the Hepburn maps
     @Published var hepburn: Snapshot?
     @Published var hepburnNote: String?
+    /// What the last Hepburn download did, for finding faults
+    @Published var hepburnLog = "Hepburn dar nebuvo siunčiamas."
+    @Published var hepburnBusy = false
     @Published var busy = false
     @Published var progress = ""
     @Published var error: String?
@@ -77,13 +80,22 @@ final class Store: ObservableObject {
 
     /// Downloads the Hepburn maps one by one and reads them; never throws, says what went wrong in `hepburnNote`
     private func loadHepburn(home: Coordinate) async {
+        hepburnBusy = true
+        defer { hepburnBusy = false }
+        await fetchHepburn(home: home)
+    }
+
+    private func fetchHepburn(home: Coordinate) async {
         hepburnNote = nil
+        hepburnLog = "Hepburn siunčiamas."
+        var firstTitle = ""
         if let s = hepburn, Geo.distanceKm(s.home, home) > 30 {
             hepburn = nil
             try? FileManager.default.removeItem(at: Self.hepburnURL)
         }
         guard (41.0 ... 70.0).contains(home.lat), (14.0 ... 67.0).contains(home.lon) else {
             hepburnNote = "Hepburn Rytų Europos žemėlapis tavo vietos neapima."
+            hepburnLog = hepburnNote ?? ""
             return
         }
         var done: [StepAnalysis] = []
@@ -99,13 +111,15 @@ final class Store: ObservableObject {
                 request.setValue("image/png,image/*", forHTTPHeaderField: "Accept")
                 let (data, _) = try await URLSession.shared.data(for: request)
                 let file = HepburnMap.file(hour: hour)
-                let result: StepAnalysis? = try await Task.detached(priority: .userInitiated) {
+                let read: (StepAnalysis?, String) = try await Task.detached(priority: .userInitiated) {
                     let decoded = try HepburnImage.decode(data)
-                    guard let time = HepburnMap.validTime(title: decoded.title) else { return nil }
-                    return Analyzer.analyze(step: ForecastStep(file: file, time: time), window: decoded.map, home: home,
-                                            places: Places.all, scale: HepburnMap.thresholds)
+                    guard let time = HepburnMap.validTime(title: decoded.title) else { return (nil, decoded.title) }
+                    let a = Analyzer.analyze(step: ForecastStep(file: file, time: time), window: decoded.map, home: home,
+                                             places: Places.all, scale: HepburnMap.thresholds)
+                    return (a, decoded.title)
                 }.value
-                if let a = result {
+                if i == 0 { firstTitle = read.1 }
+                if let a = read.0 {
                     if !done.contains(where: { $0.step.time == a.step.time }) { done.append(a) }
                 } else {
                     unread += 1
@@ -114,28 +128,36 @@ final class Store: ObservableObject {
                 // the very first answer tells whether the site lets the phone in at all
                 if i == 0 {
                     hepburnNote = e.errorDescription
+                    hepburnLog = hepburnNote ?? ""
                     return
                 }
                 failed += 1
             } catch {
                 if i == 0 {
                     hepburnNote = "Hepburn žemėlapio atsisiųsti nepavyko. \(error.localizedDescription)"
+                    hepburnLog = hepburnNote ?? ""
                     return
                 }
                 failed += 1
             }
         }
         if Task.isCancelled { return }
+        let title = firstTitle.isEmpty ? "antraštėje teksto neradau" : "pirmo žemėlapio antraštė: \(firstTitle)"
+        hepburnLog = "Hepburn: žemėlapių \(hours.count), perskaityta \(done.count), be laiko \(unread), nepavyko \(failed), \(title)."
         guard !done.isEmpty else {
             hepburnNote = "Hepburn žemėlapiai atsisiųsti, bet nepavyko perskaityti jų laiko."
             return
+        }
+        let left = done.filter { $0.step.time >= Date().addingTimeInterval(-1.5 * 3600) }.count
+        if left == 0 {
+            hepburnNote = "Hepburn žemėlapiai perskaityti, bet visų jų laikas jau praėjęs."
         }
         let fresh = Snapshot(fetched: Date(), home: home, steps: done)
         hepburn = fresh
         if let data = try? JSONEncoder().encode(fresh) {
             try? data.write(to: Self.hepburnURL, options: .atomic)
         }
-        if failed + unread > 0 {
+        if failed + unread > 0, left > 0 {
             hepburnNote = "Hepburn: nepavyko perskaityti \(failed + unread) iš \(hours.count) žemėlapių."
         }
     }
@@ -210,6 +232,8 @@ final class Store: ObservableObject {
             snapshot = nil
             try? FileManager.default.removeItem(at: Self.cacheURL)
         }
+        await loadHepburn(home: home)
+        if Task.isCancelled { return }
         progress = "Jungiuosi prie F5LEN."
         do {
             let steps = try await client.steps()
@@ -240,8 +264,6 @@ final class Store: ObservableObject {
             if let data = try? JSONEncoder().encode(fresh) {
                 try? data.write(to: Self.cacheURL, options: .atomic)
             }
-            await loadHepburn(home: home)
-            if Task.isCancelled { return }
             busy = false
             progress = ""
             if failed > 0 {
@@ -258,8 +280,6 @@ final class Store: ObservableObject {
             if Task.isCancelled { return }
             let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             self.error = "F5LEN atnaujinti nepavyko. \(text)"
-            await loadHepburn(home: home)
-            if Task.isCancelled { return }
             busy = false
             progress = ""
             var spoken = self.error ?? ""

@@ -71,7 +71,7 @@ struct NowView: View {
                     if let h = store.current(store.hepburn) {
                         NavigationLink(Wording.row(h)) { StepView(a: h) }
                     } else {
-                        Text(store.hepburnNote ?? "Hepburn duomenų dar nėra.")
+                        Text(store.hepburnBusy ? "Hepburn žemėlapiai dar siunčiami." : (store.hepburnNote ?? store.hepburnLog))
                     }
                 }
                 if store.snapshot != nil {
@@ -110,7 +110,7 @@ struct ForecastView: View {
                 Section(source == 0 ? "F5LEN prognozės žingsniai" : "Hepburn prognozės žingsniai") {
                     let steps = source == 0 ? store.upcoming : store.upcoming(store.hepburn)
                     if steps.isEmpty {
-                        Text(source == 0 ? "F5LEN duomenų nėra." : (store.hepburnNote ?? "Hepburn duomenų nėra."))
+                        Text(source == 0 ? "F5LEN duomenų nėra." : (store.hepburnBusy ? "Hepburn žemėlapiai dar siunčiami." : (store.hepburnNote ?? store.hepburnLog)))
                     }
                     ForEach(steps) { a in
                         NavigationLink(Wording.row(a)) { StepView(a: a) }
@@ -194,6 +194,7 @@ struct SettingsView: View {
                     Text("Hepburn Tropo Index žemėlapių autorius yra William Hepburn, DX Info Centre, dxinfocentre.com. Programėlė atsisiunčia Rytų Europos žemėlapius ir iš spalvų nustato indeksą tavo vietai ir kryptims.")
                     Text("Kol kas pažįstu tris spalvas: indeksus 1, 2 ir 3. Ryškesnės spalvos skaitomos kaip indeksas 4, nors tikras indeksas gali būti didesnis.")
                     Text("Lygių žodžiai: indeksas 1 ir 2 silpnas, 3 vidutinis, 4 geras, 5 ir 6 stiprus, 7 ir 8 labai stiprus, nuo 9 ypač stiprus.")
+                    Text("Paskutinis siuntimas. \(store.hepburnLog)")
                     Link("Atidaryti Hepburn puslapį", destination: HepburnMap.pageURL)
                 }
             }
