@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-15-intel   # Apple silicon machines are often all busy; for an iPhone build it makes no difference
     steps:
       - uses: actions/checkout@v4
       - name: Core tests
