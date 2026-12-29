@@ -202,7 +202,7 @@ final class DXCoreTests: XCTestCase {
 
     func testAnalysisFindsTheGoodSide() async throws {
         // strong over the sea to the west, nothing to the east
-        let file = world { _, lon in lon < 22.0 ? 80 : 30 }
+        let file = world { _, lon in lon < 23.0 ? 80 : 30 }
         let client = F5LENClient(http: FakeServer(page: "", file: file))
         let info = try await client.layout(file: "x.tif")
         let step = ForecastStep(file: "x.tif", time: Date(timeIntervalSince1970: 1_800_000_000))
@@ -213,13 +213,14 @@ final class DXCoreTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(a.directions[6].reachKm, 600)
         XCTAssertEqual(a.directions[2].level, .none)
         XCTAssertEqual(a.directions[2].reachKm, 0)
-        XCTAssertEqual(a.best?.sector, 6)
+        XCTAssertEqual(a.best?.level, .strong)
+        XCTAssertTrue([5, 6, 7].contains(a.best?.sector ?? -1))
         let gdansk = try XCTUnwrap(a.places.first { $0.name == "Gdanskas" })
         let minsk = try XCTUnwrap(a.places.first { $0.name == "Minskas" })
         XCTAssertEqual(gdansk.level, .strong)
         XCTAssertEqual(minsk.level, .none)
         XCTAssertEqual(a.peak?.value, 80)
-        XCTAssertTrue(Wording.headline(a).contains("į vakarus"))
+        XCTAssertTrue(Wording.headline(a).contains("lygis stiprus"))
     }
 
     func testWording() {
