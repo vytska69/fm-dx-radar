@@ -16,11 +16,15 @@ final class Store: ObservableObject {
     @Published var progress = ""
     @Published var error: String?
     @Published var home: Coordinate
+    /// Take the place from the phone on every refresh
+    @Published var useLocation: Bool
+    @Published var locationNote: String?
 
     static let defaultHome = Coordinate(lat: 54.749, lon: 23.49)
 
     private let client = F5LENClient()
     private var task: Task<Void, Never>?
+    private let locator = Locator()
 
     init() {
         let d = UserDefaults.standard
@@ -29,6 +33,7 @@ final class Store: ObservableObject {
         } else {
             home = Self.defaultHome
         }
+        useLocation = d.object(forKey: "useLocation") == nil ? true : d.bool(forKey: "useLocation")
         if let data = try? Data(contentsOf: Self.cacheURL),
            let saved = try? JSONDecoder().decode(Snapshot.self, from: data) {
             snapshot = saved
@@ -41,10 +46,21 @@ final class Store: ObservableObject {
         return dir.appendingPathComponent("prognoze.json")
     }
 
-    func setHome(_ c: Coordinate) {
+    private func saveHome(_ c: Coordinate) {
         home = c
         UserDefaults.standard.set(c.lat, forKey: "homeLat")
         UserDefaults.standard.set(c.lon, forKey: "homeLon")
+    }
+
+    /// A place typed in by hand; turns the phone's own location off
+    func setHome(_ c: Coordinate) {
+        saveHome(c)
+        setUseLocation(false)
+    }
+
+    func setUseLocation(_ on: Bool) {
+        useLocation = on
+        UserDefaults.standard.set(on, forKey: "useLocation")
         refresh()
     }
 
@@ -72,16 +88,28 @@ final class Store: ObservableObject {
 
     func refresh() {
         task?.cancel()
-        let home = self.home
         busy = true
         error = nil
-        progress = "Jungiuosi prie F5LEN."
+        locationNote = nil
         task = Task { [weak self] in
-            await self?.load(home: home)
+            await self?.load()
         }
     }
 
-    private func load(home: Coordinate) async {
+    private func load() async {
+        if useLocation {
+            progress = "Nustatau vietą."
+            if let c = await locator.current(), abs(c.lat) <= 69 {
+                saveHome(Coordinate(lat: (c.lat * 100).rounded() / 100, lon: (c.lon * 100).rounded() / 100))
+            } else if locator.refused {
+                locationNote = "Vietos naudoti neleidai, todėl skaičiuoju išsaugotai vietai. Leidimą gali įjungti telefono nustatymuose."
+            } else {
+                locationNote = "Vietos nustatyti nepavyko, todėl skaičiuoju išsaugotai vietai."
+            }
+            if Task.isCancelled { return }
+        }
+        let home = self.home
+        progress = "Jungiuosi prie F5LEN."
         do {
             let steps = try await client.steps()
             let first = try await client.layout(file: steps[0].file)

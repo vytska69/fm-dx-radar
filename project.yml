@@ -22,6 +22,7 @@ targets:
         CFBundleShortVersionString: "0.1"
         CFBundleVersion: "1"
         UILaunchScreen: {}
+        NSLocationWhenInUseUsageDescription: Vieta reikalinga tam, kad tropo prognozė būtų skaičiuojama ten, kur dabar esi.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
     settings:

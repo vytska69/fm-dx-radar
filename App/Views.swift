@@ -15,6 +15,9 @@ struct StatusSection: View {
             if let e = store.error {
                 Text(e)
             }
+            if let n = store.locationNote {
+                Text(n)
+            }
             if let s = store.snapshot {
                 Text("Duomenys atsiųsti \(Wording.age(since: s.fetched)). Šaltinis: F5LEN.")
             } else if !store.busy {
@@ -124,6 +127,13 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("Mano vieta") {
+                    Toggle("Imti dabartinę telefono vietą", isOn: Binding(
+                        get: { store.useLocation },
+                        set: { store.setUseLocation($0) }
+                    ))
+                    Text("Dabar skaičiuojama vietai: platuma \(String(store.home.lat)), ilguma \(String(store.home.lon)).")
+                }
+                Section("Vieta ranka") {
                     TextField("Platuma, pavyzdžiui 54.749", text: $lat)
                         .keyboardType(.numbersAndPunctuation)
                         .accessibilityLabel("Platuma laipsniais")
@@ -131,12 +141,12 @@ struct SettingsView: View {
                         .keyboardType(.numbersAndPunctuation)
                         .accessibilityLabel("Ilguma laipsniais")
                     Button("Išsaugoti vietą ir atnaujinti") {
-                        guard let a = parse(lat), let o = parse(lon), a >= -55, a <= 56, o >= -180, o <= 180 else {
-                            message = "Netinkamos koordinatės. Platuma turi būti tarp minus 55 ir 56, ilguma tarp minus 180 ir 180."
+                        guard let a = parse(lat), let o = parse(lon), abs(a) <= 69, o >= -180, o <= 180 else {
+                            message = "Netinkamos koordinatės. Platuma turi būti tarp minus 69 ir 69, ilguma tarp minus 180 ir 180."
                             store.say(message)
                             return
                         }
-                        message = "Vieta išsaugota."
+                        message = "Vieta išsaugota, telefono vieta išjungta."
                         store.setHome(Coordinate(lat: a, lon: o))
                     }
                     if !message.isEmpty {
