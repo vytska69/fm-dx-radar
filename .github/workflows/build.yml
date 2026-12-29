@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -33,13 +33,26 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project FMDXRadar.xcodeproj -scheme FMDXRadar -configuration Release \
-            -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -n 80
+            -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION=0.1.${{ github.run_number }} CURRENT_PROJECT_VERSION=${{ github.run_number }} build | tail -n 80
       - name: Package
         run: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/FMDXRadar.app Payload/
-          zip -qry FMDXRadar-unsigned.ipa Payload
+          zip -qry FMDXRadar.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
           name: FMDXRadar-unsigned
-          path: FMDXRadar-unsigned.ipa
+          path: FMDXRadar.ipa
+      - name: Release with an AltStore source
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: 0.1.${{ github.run_number }}
+          BUILD: ${{ github.run_number }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 scripts/altstore.py FMDXRadar.ipa > altstore.json
+          cat altstore.json
+          gh release create "v$VERSION" FMDXRadar.ipa altstore.json --repo "$REPO" \
+            --target "$GITHUB_SHA" --title "FM DX $VERSION" --notes "Automatinis kompiliavimas. Failas nepasirašytas."
