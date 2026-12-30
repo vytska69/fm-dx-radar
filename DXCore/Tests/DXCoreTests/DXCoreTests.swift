@@ -226,6 +226,53 @@ final class DXCoreTests: XCTestCase {
         XCTAssertTrue(Wording.headline(a).contains("lygis stiprus"))
     }
 
+    func testLithuanianSites() async throws {
+        let all = LithuanianSites.all
+        XCTAssertEqual(all.count, 47)
+        XCTAssertEqual(Set(all.map { $0.place.name }).count, all.count)
+        for s in all {
+            XCTAssertTrue((53.88 ... 56.46).contains(s.place.coordinate.lat), s.place.name)
+            XCTAssertTrue((20.9 ... 26.85).contains(s.place.coordinate.lon), s.place.name)
+        }
+        // good only to the east of 24 degrees
+        let file = world { _, lon in lon > 24.0 ? 62 : 30 }
+        let client = F5LENClient(http: FakeServer(page: "", file: file))
+        let info = try await client.layout(file: "x.tif")
+        let step = ForecastStep(file: "x.tif", time: Date(timeIntervalSince1970: 1_800_000_000))
+        let w = try await client.window(for: step, around: home, layout: info.layout, total: info.total)
+        let a = Analyzer.analyze(step: step, window: w, home: home, places: Places.all)
+        let sites = try XCTUnwrap(a.sites)
+        XCTAssertEqual(sites.count, all.count)
+        let vilnius = try XCTUnwrap(sites.first { $0.name == "Vilnius" })
+        XCTAssertEqual(vilnius.distanceKm, 111, accuracy: 2)
+        XCTAssertEqual(vilnius.sector, 2)
+        XCTAssertEqual(sites.first { $0.name == "Kaunas, Juragiai" }?.level, TropoLevel.none)
+        XCTAssertEqual(sites.first { $0.name == "Klaipėda" }?.level, TropoLevel.none)
+        XCTAssertEqual(sites.first { $0.name == "Visaginas" }?.level, .good)
+        for (x, y) in zip(sites, sites.dropFirst()) {
+            XCTAssertTrue(x.level > y.level || (x.level == y.level && x.distanceKm <= y.distanceKm))
+        }
+        XCTAssertTrue(Wording.sites(sites).contains("iš 47"), Wording.sites(sites))
+        // a result saved by an older version has no sites and still opens
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(a)) as? [String: Any])
+        old["sites"] = nil
+        let read = try JSONDecoder().decode(StepAnalysis.self, from: JSONSerialization.data(withJSONObject: old))
+        XCTAssertNil(read.sites)
+        XCTAssertEqual(read.places.count, a.places.count)
+    }
+
+    func testNearDirection() async throws {
+        // good only close to home
+        let file = world { lat, lon in abs(lat - 54.75) < 0.7 && abs(lon - 23.5) < 1.4 ? 57 : 30 }
+        let client = F5LENClient(http: FakeServer(page: "", file: file))
+        let info = try await client.layout(file: "x.tif")
+        let step = ForecastStep(file: "x.tif", time: Date(timeIntervalSince1970: 1_800_000_000))
+        let w = try await client.window(for: step, around: home, layout: info.layout, total: info.total)
+        let east = Analyzer.direction(w, home: home, sector: 2)
+        XCTAssertEqual(east.level, .moderate)
+        XCTAssertEqual(east.reachKm, 100)
+    }
+
     func testLeftoverOfAnOlderRunIsRefused() async throws {
         let file = world { _, _ in 50 }
         let server = FakeServer(page: "", file: file)
@@ -318,6 +365,7 @@ final class DXCoreTests: XCTestCase {
         XCTAssertTrue(t.contains("21 val."), t)
         XCTAssertTrue(t.contains("29 d."), t)
         XCTAssertEqual(Wording.km(563), "560 km")
+        XCTAssertEqual(Wording.km(23.4), "23 km")
         XCTAssertEqual(Wording.direction(DirectionResult(sector: 7, level: .good, reachKm: 700, typical: 62)),
                        "Šiaurės vakarai: lygis geras iki 700 km.")
         XCTAssertEqual(Wording.age(since: Date(timeIntervalSince1970: 0), now: Date(timeIntervalSince1970: 7800)), "prieš 2 val. 10 min.")

@@ -198,7 +198,7 @@ final class Store: ObservableObject {
     /// Refreshes when the data is old or belongs to another place; otherwise only re-reads the clock
     func wake() {
         if busy { return }
-        let old = snapshot.map { Date().timeIntervalSince($0.fetched) > 3 * 3600 || Geo.distanceKm($0.home, home) > 30 } ?? true
+        let old = snapshot.map { $0.steps.contains { $0.sites == nil } || Date().timeIntervalSince($0.fetched) > 3 * 3600 || Geo.distanceKm($0.home, home) > 30 } ?? true
         if old { refresh() } else { objectWillChange.send() }
     }
 

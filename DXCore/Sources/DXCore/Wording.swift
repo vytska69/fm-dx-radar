@@ -20,7 +20,7 @@ public enum Wording {
     static func sectorIndex(_ s: Int) -> Int { ((s % 8) + 8) % 8 }
 
     public static func km(_ d: Double) -> String {
-        "\(Int((d / 10).rounded()) * 10) km"
+        d < 100 ? "\(Int(d.rounded())) km" : "\(Int((d / 10).rounded()) * 10) km"
     }
 
     public static func number(_ v: Float) -> String {
@@ -47,6 +47,14 @@ public enum Wording {
         let where_ = "Iki \(p.genitive), \(km(p.distanceKm)) \(sectorTowards[sectorIndex(p.sector)])"
         if p.level == .none { return "\(where_): pagerėjimo nėra, reikšmė apie \(number(p.typical))." }
         return "\(where_): lygis \(level(p.level)), reikšmė apie \(number(p.typical))."
+    }
+
+    /// One sentence about all Lithuanian transmitters
+    public static func sites(_ list: [PlaceResult]) -> String {
+        guard let first = list.first else { return "Lietuvos siųstuvams duomenų nėra." }
+        let good = list.filter { $0.level > .none }.count
+        if good == 0 { return "Lietuvos siųstuvai, vietų \(list.count): pagerėjimo nėra nė iki vieno." }
+        return "Lietuvos siųstuvai: pagerėjimas iki \(good) iš \(list.count). Geriausias iki \(first.genitive), \(km(first.distanceKm)), lygis \(level(first.level))."
     }
 
     public static func peak(_ p: Peak, thresholds: [Float] = TropoLevel.thresholds) -> String {

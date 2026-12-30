@@ -46,11 +46,35 @@ struct StepRows: View {
                 Text(Wording.direction(d))
             }
         }
+        Section("Lietuvos siųstuvai") {
+            if let s = a.sites {
+                NavigationLink(Wording.sites(s)) { SitesView(a: a) }
+            } else {
+                Text("Atnaujink prognozę, ir čia atsiras Lietuvos siųstuvai.")
+            }
+        }
         Section("Miestai") {
             ForEach(a.places) { p in
                 Text(Wording.place(p))
             }
         }
+    }
+}
+
+/// All Lithuanian transmitters of one forecast step
+struct SitesView: View {
+    let a: StepAnalysis
+
+    var body: some View {
+        List {
+            Section(Wording.time(a.step.time)) {
+                ForEach(a.sites ?? []) { p in
+                    Text(Wording.place(p))
+                }
+            }
+        }
+        .navigationTitle("Lietuvos siųstuvai")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -189,6 +213,11 @@ struct SettingsView: View {
                     Text("Kryptis laikoma gera iki to atstumo, kuriame trys ketvirtadaliai kelio pasiekia nurodytą lygį.")
                     Text("Tai prognozė, ne stebėjimas. Naudojama tik asmeniškai.")
                     Link("Atidaryti F5LEN puslapį", destination: F5LENClient.pageURL)
+                }
+                Section("Apie Lietuvos siųstuvus") {
+                    Text("Vietų sąrašas yra iš RRT FM leidimų, 2026 m. gruodžio 30 d. Bokštų koordinatės yra iš RRT televizijos stočių žemėlapio ir Sigito Žilionio stočių sąrašo.")
+                    Text("Apytikslės vietos, kur žinomas tik miestas ar kaimas, o ne bokštas: \(LithuanianSites.all.filter { !$0.exact }.map { $0.place.name }.joined(separator: "; ")).")
+                    Text("F5LEN tinklelis yra maždaug 28 km, todėl labai artimų siųstuvų reikšmės dažnai sutampa. Iki maždaug 150 km stotis gali sustiprėti ir be tropo, to prognozė neparodo.")
                 }
                 Section("Apie Hepburn duomenis") {
                     Text("Hepburn Tropo Index žemėlapių autorius yra William Hepburn, DX Info Centre, dxinfocentre.com. Programėlė atsisiunčia Rytų Europos žemėlapius ir iš spalvų nustato indeksą tavo vietai ir kryptims.")
