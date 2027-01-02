@@ -69,7 +69,11 @@ public struct Sounding: Codable, Hashable, Sendable, Identifiable {
             let c = Array(line)
             guard c.count >= 28 else { continue }
             // four columns of seven characters; an empty one means a missing value
-            let v = (0 ..< 4).compactMap { Double(String(c[$0 * 7 ..< $0 * 7 + 7]).trimmingCharacters(in: .whitespaces)) }
+            var v: [Double] = []
+            for column in 0 ..< 4 {
+                let field = String(c[column * 7 ..< column * 7 + 7]).trimmingCharacters(in: .whitespaces)
+                if let number = Double(field) { v.append(number) }
+            }
             guard v.count == 4, v[0] > 0, v[0] < 1100, v[2] > -100, v[2] < 60, v[3] > -150, v[3] < 60 else { continue }
             let base = ground ?? v[1]
             ground = base
@@ -121,9 +125,14 @@ public struct SoundingClient: Sendable {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
         let day = utc.startOfDay(for: now)
-        return (0 ... 3).flatMap { back in
-            s.hours.map { day.addingTimeInterval(Double($0 - back * 24) * 3600) }
-        }.filter { $0 <= now }.sorted(by: >)
+        var out: [Date] = []
+        for back in 0 ... 3 {
+            for hour in s.hours {
+                let t = day.addingTimeInterval(TimeInterval((hour - back * 24) * 3600))
+                if t <= now { out.append(t) }
+            }
+        }
+        return out.sorted(by: >)
     }
 
     /// Everything measured near home, newest first. An ascent that is not published is left out;
@@ -149,7 +158,7 @@ public struct SoundingClient: Sendable {
                 }
             }
         }
-        found.sort { ($0.time, $1.station) > ($1.time, $0.station) }
+        found.sort { a, b in a.time != b.time ? a.time > b.time : a.station < b.station }
         return (found, failed)
     }
 }
