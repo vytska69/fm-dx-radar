@@ -16,6 +16,7 @@ final class Store: ObservableObject {
     @Published var near: Snapshot?
     @Published var nearNote: String?
     @Published var nearBusy = false
+    private var nearTried: Date?
     /// The same analysis made from the Hepburn maps
     @Published var hepburn: Snapshot?
     @Published var hepburnNote: String?
@@ -82,6 +83,7 @@ final class Store: ObservableObject {
     /// Downloads the fine forecast; never throws, says what went wrong in `nearNote`
     private func loadNear(home: Coordinate) async {
         nearBusy = true
+        nearTried = Date()
         defer { nearBusy = false }
         nearNote = nil
         progress = "Jungiuosi prie MET Norway."
@@ -94,47 +96,74 @@ final class Store: ObservableObject {
             return
         }
         let client = MepsClient()
+        // what is saved stays for the times that can not be downloaded now
+        let saved = upcoming(near)
+        var done: [StepAnalysis] = []
+        var problem: Error?
+        var wanted = 0
         do {
             let runs = try await client.runs()
-            var problem: Error = MepsError.noRun
-            // the newest run may still be on its way to the server
-            for steps in runs.prefix(3) where !steps.isEmpty {
-                var done: [StepAnalysis] = []
-                var failed = 0
-                for (i, s) in steps.enumerated() {
+            // the newest run may still be on its way to the server, so older ones fill the gaps
+            search: for steps in runs.prefix(3) {
+                wanted = max(wanted, steps.count)
+                var failedInRow = 0
+                for s in steps where !done.contains(where: { $0.step.time == s.time }) {
                     if Task.isCancelled { return }
-                    progress = "MET Norway prognozė \(i + 1) iš \(steps.count)."
+                    progress = "MET Norway prognozė \(done.count + 1) iš \(wanted)."
                     do {
                         let field = try await client.field(s, window: window)
-                        let step = ForecastStep(file: "\(s.file) \(s.hour)", time: s.time)
+                        // the name depends on the time only, so that a row stays the same row in the next run
+                        let step = ForecastStep(file: "meps \(Int(s.time.timeIntervalSince1970))", time: s.time)
                         var a = await Task.detached(priority: .userInitiated) {
-                            Analyzer.analyze(step: step, window: field, home: home, places: Places.all, scale: MepsField.thresholds)
+                            Analyzer.analyze(step: step, window: field, home: home, places: Places.all,
+                                             scale: MepsField.thresholds, maxReachKm: MepsField.reachKm)
                         }.value
-                        // the map ends about 450 km from home, a peak of 1000 km would promise too much
+                        // the map ends about 460 km from home, a peak of 1000 km would promise too much
                         a.peak = nil
                         done.append(a)
+                        failedInRow = 0
                     } catch {
                         problem = error
-                        failed += 1
-                        if done.isEmpty, failed == 2 { break }
+                        // without a connection an older run fails as well
+                        if error is URLError { break search }
+                        failedInRow += 1
+                        if failedInRow == 2 { break }
                     }
                 }
-                if Task.isCancelled { return }
-                if done.isEmpty { continue }
-                if failed > 0 { nearNote = "MET Norway: nepavyko atsisiųsti \(failed) iš \(steps.count) žingsnių." }
-                let fresh = Snapshot(fetched: Date(), home: home, steps: done)
-                near = fresh
-                if let data = try? JSONEncoder().encode(fresh) {
-                    try? data.write(to: Self.nearURL, options: .atomic)
-                }
-                return
+                if done.count >= wanted, wanted > 0 { break }
             }
-            throw problem
         } catch {
-            if Task.isCancelled { return }
-            let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            nearNote = "MET Norway prognozės atnaujinti nepavyko. \(text)"
+            problem = error
         }
+        if Task.isCancelled { return }
+        guard !done.isEmpty else {
+            let e = problem ?? MepsError.noRun
+            let text = (e as? LocalizedError)?.errorDescription ?? e.localizedDescription
+            nearNote = "MET Norway prognozės atnaujinti nepavyko. \(text)"
+            return
+        }
+        if done.count < wanted {
+            let kept = saved.filter { old in !done.contains(where: { $0.step.time == old.step.time }) }
+            nearNote = "MET Norway: nepavyko atsisiųsti \(wanted - done.count) iš \(wanted) žingsnių."
+            if !kept.isEmpty { nearNote? += " Jiems palikti ankstesni duomenys." }
+            done += kept
+        }
+        let fresh = Snapshot(fetched: Date(), home: home, steps: done.sorted { $0.step.time < $1.step.time })
+        near = fresh
+        if let data = try? JSONEncoder().encode(fresh) {
+            try? data.write(to: Self.nearURL, options: .atomic)
+        }
+    }
+
+    /// The state of the main forecast for speech: first what went wrong, then what it says and how old it is
+    private func nearSpoken() -> String {
+        var parts: [String] = []
+        if let n = nearNote { parts.append(n) }
+        if let s = near, let a = current(s) {
+            let old = Date().timeIntervalSince(s.fetched) > 900 ? ", duomenys atsisiųsti \(Wording.age(since: s.fetched))" : ""
+            parts.append("MET Norway\(old): \(Wording.headline(a))")
+        }
+        return parts.joined(separator: " ")
     }
 
     func upcoming(_ s: Snapshot?) -> [StepAnalysis] {
@@ -272,18 +301,29 @@ final class Store: ObservableObject {
     /// Refreshes when the data is old or belongs to another place; otherwise only re-reads the clock
     func wake() {
         if busy { return }
-        let fineMissing = near == nil && nearNote == nil
-        let old = fineMissing || (snapshot.map { $0.steps.contains { $0.sites == nil } || Date().timeIntervalSince($0.fetched) > 3 * 3600 || Geo.distanceKm($0.home, home) > 30 } ?? true)
+        // a source that fails is asked again on its own at most each quarter of an hour
+        let recently = nearTried.map { Date().timeIntervalSince($0) < 900 } ?? false
+        if recently {
+            objectWillChange.send()
+            return
+        }
+        let nearAge = near.map { Date().timeIntervalSince($0.fetched) } ?? Double.infinity
+        let nearOld = MepsWindow(around: home) != nil && (nearAge > 3 * 3600 || upcoming(near).isEmpty)
+        let old = nearOld || (snapshot.map { $0.steps.contains { $0.sites == nil } || Date().timeIntervalSince($0.fetched) > 3 * 3600 || Geo.distanceKm($0.home, home) > 30 } ?? true)
         if old { refresh() } else { objectWillChange.send() }
     }
 
     func refresh() {
-        task?.cancel()
+        let previous = task
+        previous?.cancel()
         busy = true
         error = nil
         locationNote = nil
         say("Atnaujinu prognozę.")
         task = Task { [weak self] in
+            // the cancelled one must not clear the flags of this one
+            await previous?.value
+            if Task.isCancelled { return }
             await self?.load()
         }
     }
@@ -309,7 +349,8 @@ final class Store: ObservableObject {
         }
         await loadNear(home: home)
         if Task.isCancelled { return }
-        if let n = current(near) { say("MET Norway: " + Wording.headline(n)) }
+        let first = nearSpoken()
+        if !first.isEmpty { say(first) }
         await loadHepburn(home: home)
         if Task.isCancelled { return }
         progress = "Jungiuosi prie F5LEN."
@@ -320,7 +361,7 @@ final class Store: ObservableObject {
             var failed = 0
             for (i, step) in steps.enumerated() {
                 if Task.isCancelled { return }
-                progress = "Atsisiunčiu \(i + 1) iš \(steps.count)."
+                progress = "F5LEN prognozė \(i + 1) iš \(steps.count)."
                 if (i + 1) % 10 == 0 { say(progress) }
                 do {
                     let w = try await client.window(for: step, around: home, layout: first.layout, total: first.total,
@@ -345,11 +386,10 @@ final class Store: ObservableObject {
             busy = false
             progress = ""
             if failed > 0 {
-                error = "Nepavyko atsisiųsti \(failed) iš \(steps.count) prognozės žingsnių."
+                error = "F5LEN: nepavyko atsisiųsti \(failed) iš \(steps.count) žingsnių."
             }
-            var spoken = "Prognozė atnaujinta."
-            if let n = current(near) { spoken += " MET Norway: " + Wording.headline(n) }
-            if let n = nearNote { spoken += " " + n }
+            var spoken = "Atnaujinimas baigtas."
+            spoken += " " + nearSpoken()
             if let c = current { spoken += " F5LEN: " + Wording.headline(c) }
             if let h = current(hepburn) { spoken += " Hepburn: " + Wording.headline(h) }
             if let n = hepburnNote { spoken += " " + n }
@@ -363,8 +403,7 @@ final class Store: ObservableObject {
             busy = false
             progress = ""
             var spoken = self.error ?? ""
-            if let n = current(near) { spoken += " MET Norway: " + Wording.headline(n) }
-            if let n = nearNote { spoken += " " + n }
+            spoken += " " + nearSpoken()
             if let h = current(hepburn) { spoken += " Hepburn: " + Wording.headline(h) }
             if let n = hepburnNote { spoken += " " + n }
             say(spoken)

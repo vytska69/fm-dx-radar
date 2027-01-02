@@ -31,8 +31,8 @@ public enum MepsGrid {
 /// Every few cells of the grid around home
 public struct MepsWindow: Hashable, Sendable {
     public static let step = 8
-    /// 450 km to each side
-    static let half = 180
+    /// 460 km to each side; a multiple of the step, so that home is one of the cells
+    static let half = 184
     var x0: Int
     var y0: Int
     var columns: Int
@@ -81,6 +81,8 @@ public enum MepsError: Error, LocalizedError, Equatable {
 public struct MepsField: Field, Sendable {
     /// 79 and 157 are the textbook limits, those between and below are ours
     public static let thresholds: [Float] = [55, 67, 79, 100, 130, 157]
+    /// The same in all directions, though the square map reaches further in its corners
+    public static let reachKm = 400
     /// Metres above the ground up to which layers are looked at
     static let ceiling = 2000.0
     static let thinnest = 50.0

@@ -23,9 +23,16 @@ struct StatusSection: View {
             if let n = store.hepburnNote {
                 Text(n)
             }
-            if let s = store.near ?? store.snapshot {
-                Text("Duomenys atsisiųsti \(Wording.age(since: s.fetched))")
-            } else if !store.busy {
+            if let s = store.near {
+                Text("MET Norway duomenys atsisiųsti \(Wording.age(since: s.fetched))")
+            }
+            if let s = store.snapshot {
+                Text("F5LEN duomenys atsisiųsti \(Wording.age(since: s.fetched))")
+            }
+            if let s = store.hepburn {
+                Text("Hepburn duomenys atsisiųsti \(Wording.age(since: s.fetched))")
+            }
+            if store.near == nil, store.snapshot == nil, store.hepburn == nil, !store.busy {
                 Text("Duomenų dar nėra.")
             }
         }
@@ -89,11 +96,11 @@ struct NowView: View {
             List {
                 StatusSection()
                 if let c = store.current(store.near) {
-                    Section("Laikas") {
+                    Section("MET Norway laikas") {
                         Text(Wording.time(c.step.time))
                     }
                     StepRows(a: c)
-                    Section("Geriausi laikai per artimiausias dienas") {
+                    Section("Geriausi laikai per artimiausias dienas pagal MET Norway") {
                         if store.nearBestTimes.isEmpty {
                             Text("Prognozė per visą laiką pagerėjimo nerodo.")
                         } else {
@@ -104,7 +111,7 @@ struct NowView: View {
                     }
                 } else {
                     Section("MET Norway") {
-                        Text(store.nearBusy ? "Prognozė dar siunčiama." : (store.nearNote ?? "Duomenų dar nėra."))
+                        Text(store.nearBusy ? "Prognozė dar siunčiama." : "Duomenų nėra.")
                     }
                 }
                 Section("F5LEN dabar, tolimiems atstumams") {
@@ -155,8 +162,8 @@ struct ForecastView: View {
 
     private var empty: String {
         switch source {
-        case 0: return store.nearBusy ? "MET Norway prognozė dar siunčiama." : (store.nearNote ?? "MET Norway duomenų nėra.")
-        case 1: return "F5LEN duomenų nėra."
+        case 0: return store.nearBusy ? "MET Norway prognozė dar siunčiama." : "MET Norway duomenų nėra."
+        case 1: return store.busy ? "F5LEN prognozė dar siunčiama." : "F5LEN duomenų nėra."
         default: return store.hepburnBusy ? "Hepburn žemėlapiai dar siunčiami." : (store.hepburnNote ?? store.hepburnLog)
         }
     }
@@ -249,8 +256,8 @@ struct SettingsView: View {
                     Text("Programėlės versija \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "nežinoma").")
                 }
                 Section("Apie MET Norway duomenis") {
-                    Text("Tai pagrindinė prognozė. Ji skaičiuojama iš Šiaurės šalių orų modelio MEPS, kurį viešai skelbia Norvegijos meteorologijos institutas. Modelis turi daug plonų oro sluoksnių, todėl mato ir tokius, kuriuos F5LEN ir Hepburn praleidžia.")
-                    Text("Ji siekia maždaug 450 km nuo tavo vietos ir šešiasdešimt šešias valandas į priekį.")
+                    Text("Tai pagrindinė prognozė. Ji skaičiuojama iš Šiaurės šalių orų modelio MEPS, kurį viešai skelbia Norvegijos meteorologijos institutas. Modelis turi daug plonų oro sluoksnių, todėl gali parodyti ir tokius, kurių F5LEN ir Hepburn nerodo. Jis irgi gali suklysti arba plono sluoksnio neparodyti.")
+                    Text("Kryptys vertinamos iki 400 km. Jei parašyta „iki 400 km“, geros sąlygos gali tęstis ir toliau. Prognozė siekia iki 66 valandų nuo modelio skaičiavimo pradžios.")
                     Text("Skaičius rodo, kaip stipriai bangas lenkia stipriausias sluoksnis iki 2 km aukščio. Normaliame ore jis apie 40. Nuo 55 silpnas, nuo 67 vidutinis, nuo 79 geras, nuo 100 stiprus, nuo 130 labai stiprus, nuo 157 bangolaidis.")
                     Text("Tai prognozė, ne stebėjimas.")
                     Link("Atidaryti MET Norway duomenų puslapį", destination: MepsClient.pageURL)
@@ -265,7 +272,7 @@ struct SettingsView: View {
                 Section("Apie Lietuvos siųstuvus") {
                     Text("Vietų sąrašas yra iš RRT FM leidimų, 2026 m. gruodžio 30 d. Bokštų koordinatės yra iš RRT televizijos stočių žemėlapio ir Sigito Žilionio stočių sąrašo.")
                     Text("Apytikslės vietos, kur žinomas tik miestas ar kaimas, o ne bokštas: \(LithuanianSites.all.filter { !$0.exact }.map { $0.place.name }.joined(separator: "; ")).")
-                    Text("F5LEN tinklelis yra maždaug 28 km, todėl labai artimų siųstuvų reikšmės dažnai sutampa. Iki maždaug 150 km stotis gali sustiprėti ir be tropo, to prognozė neparodo.")
+                    Text("MET Norway duomenis programėlė ima maždaug kas 20 km, o F5LEN tinklelis yra maždaug 28 km, todėl labai artimų siųstuvų reikšmės dažnai sutampa. Iki maždaug 150 km stotis gali sustiprėti ir be tropo, to prognozė neparodo.")
                 }
                 Section("Apie Hepburn duomenis") {
                     Text("Hepburn Tropo Index žemėlapių autorius yra William Hepburn, DX Info Centre, dxinfocentre.com. Programėlė atsisiunčia Rytų Europos žemėlapius ir iš spalvų nustato indeksą tavo vietai ir kryptims.")

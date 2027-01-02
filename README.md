@@ -5,7 +5,7 @@
 ## Ką ji daro
 
 - Pasako, ką prognozė rodo tavo vietai ir kuria kryptimi sąlygos geriausios.
-- Įvertina aštuonias kryptis nuo 50 iki 1200 km.
+- Įvertina aštuonias kryptis: pagal MET Norway iki 400 km, pagal F5LEN ir Hepburn iki 1200 km.
 - Įvertina kelią iki 47 Lietuvos vietų, kuriose yra FM siųstuvų, nesvarbu, kaip arti jos yra, ir iki kaimyninių šalių miestų.
 - Rodo geriausius artimiausių dienų laikus ir kiekvieną prognozės žingsnį atskirai.
 - Vietą ima iš telefono arba iš ranka įrašytų koordinačių.
@@ -29,8 +29,9 @@ Arba pats parsisiųsk `FMDXRadar.ipa` iš [naujausios versijos](https://github.c
 ## Ko prognozė neparodo
 
 - Tai prognozė, ne stebėjimas. Jei ji sako, kad pagerėjimo nėra, stotis vis tiek gali praeiti geriau.
+- Plonų oro sluoksnių prognozė gali neparodyti arba parodyti ne ten ir ne tada. MET Norway modelis smulkesnis, bet irgi klysta.
 - Iki maždaug 150 km signalas svyruoja ir be tropo, pavyzdžiui, dėl atspindžių nuo lėktuvų.
-- F5LEN tinklelis yra maždaug 28 km, todėl labai artimų siųstuvų reikšmės dažnai sutampa.
+- MET Norway duomenis programėlė ima maždaug kas 20 km, o F5LEN tinklelis yra maždaug 28 km, todėl labai artimų siųstuvų reikšmės dažnai sutampa.
 
 ## Duomenys
 

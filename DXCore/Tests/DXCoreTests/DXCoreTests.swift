@@ -364,6 +364,8 @@ final class DXCoreTests: XCTestCase {
         let w = try XCTUnwrap(MepsWindow(around: Coordinate(lat: 54.75, lon: 23.49)))
         XCTAssertEqual(w.y0, 0)
         XCTAssertLessThan(w.x1, MepsGrid.width)
+        // home is itself one of the cells
+        XCTAssertEqual((Int(MepsGrid.position(of: Coordinate(lat: 54.75, lon: 23.49)).x.rounded()) - w.x0) % MepsWindow.step, 0)
     }
 
     /// Nine real columns of air around Vilnius, 1 January 2027, 12 UTC. The expected numbers come from a separate calculation.

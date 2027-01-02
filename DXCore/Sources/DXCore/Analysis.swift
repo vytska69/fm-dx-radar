@@ -128,9 +128,9 @@ public enum Analyzer {
     }
 
     public static func direction<F: Field>(_ w: F, home: Coordinate, sector: Int,
-                                           thresholds: [Float] = TropoLevel.thresholds) -> DirectionResult {
+                                           thresholds: [Float] = TropoLevel.thresholds, maxReachKm: Int = 1200) -> DirectionResult {
         var best = DirectionResult(sector: sector, level: .none, reachKm: 0, typical: nil)
-        for reach in reachesKm {
+        for reach in reachesKm where reach <= maxReachKm {
             guard let t = typical(w, from: home, bearing: Double(sector) * 45, distanceKm: Double(reach)) else { break }
             let level = TropoLevel(value: t, thresholds: thresholds)
             // without enhancement the value of the first 200 km is told
@@ -199,11 +199,11 @@ public enum Analyzer {
     }
 
     public static func analyze<F: Field>(step: ForecastStep, window w: F, home: Coordinate, places: [Place],
-                                         scale: [Float]? = nil) -> StepAnalysis {
+                                         scale: [Float]? = nil, maxReachKm: Int = 1200) -> StepAnalysis {
         let thresholds = scale ?? TropoLevel.thresholds
         var directions: [DirectionResult] = []
         for sector in 0 ..< 8 {
-            directions.append(direction(w, home: home, sector: sector, thresholds: thresholds))
+            directions.append(direction(w, home: home, sector: sector, thresholds: thresholds, maxReachKm: maxReachKm))
         }
         var found: [PlaceResult] = []
         for p in places {
