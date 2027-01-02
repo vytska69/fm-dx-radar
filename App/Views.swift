@@ -17,11 +17,14 @@ struct StatusSection: View {
             if let n = store.locationNote {
                 Text(n)
             }
+            if let n = store.nearNote {
+                Text(n)
+            }
             if let n = store.hepburnNote {
                 Text(n)
             }
-            if let s = store.snapshot {
-                Text("Šaltinis: F5LEN. Duomenys atsisiųsti \(Wording.age(since: s.fetched))")
+            if let s = store.near ?? store.snapshot {
+                Text("Duomenys atsisiųsti \(Wording.age(since: s.fetched))")
             } else if !store.busy {
                 Text("Duomenų dar nėra.")
             }
@@ -85,23 +88,33 @@ struct NowView: View {
         NavigationStack {
             List {
                 StatusSection()
-                Section("Išmatuota oro balionais") {
-                    ForEach(store.balloons ?? []) { b in
-                        Text(Wording.sounding(b))
-                    }
-                    if let n = store.balloonNote {
-                        Text(n)
-                    } else if store.balloons == nil {
-                        Text("Matavimų dar nėra.")
-                    }
-                }
-                if let c = store.current {
-                    Section("F5LEN laikas") {
+                if let c = store.current(store.near) {
+                    Section("Laikas") {
                         Text(Wording.time(c.step.time))
                     }
                     StepRows(a: c)
+                    Section("Geriausi laikai per artimiausias dienas") {
+                        if store.nearBestTimes.isEmpty {
+                            Text("Prognozė per visą laiką pagerėjimo nerodo.")
+                        } else {
+                            ForEach(store.nearBestTimes) { a in
+                                NavigationLink(Wording.row(a)) { StepView(a: a) }
+                            }
+                        }
+                    }
+                } else {
+                    Section("MET Norway") {
+                        Text(store.nearBusy ? "Prognozė dar siunčiama." : (store.nearNote ?? "Duomenų dar nėra."))
+                    }
                 }
-                Section("Hepburn dabar") {
+                Section("F5LEN dabar, tolimiems atstumams") {
+                    if let c = store.current {
+                        NavigationLink(Wording.row(c)) { StepView(a: c) }
+                    } else {
+                        Text(store.busy ? "F5LEN prognozė dar siunčiama." : "F5LEN duomenų nėra.")
+                    }
+                }
+                Section("Hepburn dabar, tolimiems atstumams") {
                     if let h = store.current(store.hepburn) {
                         NavigationLink(Wording.row(h)) { StepView(a: h) }
                     } else {
@@ -130,21 +143,39 @@ struct ForecastView: View {
     @EnvironmentObject var store: Store
     @State private var source = 0
 
+    private var name: String { ["MET Norway", "F5LEN", "Hepburn"][source] }
+
+    private var steps: [StepAnalysis] {
+        switch source {
+        case 0: return store.upcoming(store.near)
+        case 1: return store.upcoming
+        default: return store.upcoming(store.hepburn)
+        }
+    }
+
+    private var empty: String {
+        switch source {
+        case 0: return store.nearBusy ? "MET Norway prognozė dar siunčiama." : (store.nearNote ?? "MET Norway duomenų nėra.")
+        case 1: return "F5LEN duomenų nėra."
+        default: return store.hepburnBusy ? "Hepburn žemėlapiai dar siunčiami." : (store.hepburnNote ?? store.hepburnLog)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 StatusSection()
                 Section("Šaltinis") {
                     Picker("Šaltinis", selection: $source) {
-                        Text("F5LEN").tag(0)
-                        Text("Hepburn").tag(1)
+                        Text("MET Norway").tag(0)
+                        Text("F5LEN").tag(1)
+                        Text("Hepburn").tag(2)
                     }
                     .pickerStyle(.segmented)
                 }
-                Section(source == 0 ? "F5LEN prognozės žingsniai" : "Hepburn prognozės žingsniai") {
-                    let steps = source == 0 ? store.upcoming : store.upcoming(store.hepburn)
+                Section(name + " prognozės žingsniai") {
                     if steps.isEmpty {
-                        Text(source == 0 ? "F5LEN duomenų nėra." : (store.hepburnBusy ? "Hepburn žemėlapiai dar siunčiami." : (store.hepburnNote ?? store.hepburnLog)))
+                        Text(empty)
                     }
                     ForEach(steps) { a in
                         NavigationLink(Wording.row(a)) { StepView(a: a) }
@@ -217,18 +248,19 @@ struct SettingsView: View {
                 Section("Versija") {
                     Text("Programėlės versija \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "nežinoma").")
                 }
-                Section("Apie duomenis") {
+                Section("Apie MET Norway duomenis") {
+                    Text("Tai pagrindinė prognozė. Ji skaičiuojama iš Šiaurės šalių orų modelio MEPS, kurį viešai skelbia Norvegijos meteorologijos institutas. Modelis turi daug plonų oro sluoksnių, todėl mato ir tokius, kuriuos F5LEN ir Hepburn praleidžia.")
+                    Text("Ji siekia maždaug 450 km nuo tavo vietos ir šešiasdešimt šešias valandas į priekį.")
+                    Text("Skaičius rodo, kaip stipriai bangas lenkia stipriausias sluoksnis iki 2 km aukščio. Normaliame ore jis apie 40. Nuo 55 silpnas, nuo 67 vidutinis, nuo 79 geras, nuo 100 stiprus, nuo 130 labai stiprus, nuo 157 bangolaidis.")
+                    Text("Tai prognozė, ne stebėjimas.")
+                    Link("Atidaryti MET Norway duomenų puslapį", destination: MepsClient.pageURL)
+                }
+                Section("Apie F5LEN duomenis") {
                     Text("Skaičiai imami iš F5LEN pasaulinės lūžio rodiklio prognozės, tropo.f5len.org. Ji atnaujinama keturis kartus per parą ir siekia apie penkias dienas.")
                     Text("Lygių ribos yra F5LEN žemėlapio spalvų ribos: 45, 55, 60, 70, 110 ir 157. Žodinius lygių pavadinimus sugalvojo ši programėlė, ne F5LEN.")
                     Text("Kryptis laikoma gera iki to atstumo, kuriame trys ketvirtadaliai kelio pasiekia nurodytą lygį.")
                     Text("Tai prognozė, ne stebėjimas. Naudojama tik asmeniškai.")
                     Link("Atidaryti F5LEN puslapį", destination: F5LENClient.pageURL)
-                }
-                Section("Apie balionų matavimus") {
-                    Text("Meteorologiniai balionai išmatuoja tikrą orą, todėl kartais parodo sluoksnį, kurio prognozė nemato. Kaune balionas kyla kartą per dieną, 12 valandą pasaulio laiku. Rodomos dvi artimiausios stotys ir pastarosios dienos.")
-                    Text("Sluoksnis tinka tik balionui ir tam laikui. Jis reiškia, kad stotys gali praeiti geriau, o ne kad tikrai praeis.")
-                    Text("Stiprumas skaičiuojamas iš lūžio rodiklio kritimo kylant aukštyn. Vienam kilometrui: nuo 55 silpnas, nuo 79 stiprus, nuo 157 bangolaidis.")
-                    Link("Atidaryti balionų matavimų puslapį", destination: SoundingClient.pageURL)
                 }
                 Section("Apie Lietuvos siųstuvus") {
                     Text("Vietų sąrašas yra iš RRT FM leidimų, 2026 m. gruodžio 30 d. Bokštų koordinatės yra iš RRT televizijos stočių žemėlapio ir Sigito Žilionio stočių sąrašo.")

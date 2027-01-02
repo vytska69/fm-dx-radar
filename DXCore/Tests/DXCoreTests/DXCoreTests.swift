@@ -356,42 +356,80 @@ final class DXCoreTests: XCTestCase {
         XCTAssertNil(HepburnMap.validTime(title: "COPYRIGHT 2026 WILLIAM R HEPBURN", now: now))
     }
 
-    /// Lines as the Wyoming page prints them: Kaunas, 1 January 2027, 12 UTC
-    static let kaunas = """
-    <PRE>   PRES   HGHT   TEMP   DWPT   RELH   MIXR
-      990.0     77    5.0    2.2     82   4.53
-      952.0    393    2.2    0.6     89   4.20
-      941.0    486    2.4   -3.6     65   3.11
-      925.0    623    1.4   -5.6     60   2.72
-      919.0    675    1.0   -6.0     60   2.66
-      900.0    845                   60   2.66
-      856.0   1241   -4.0   -7.6     76   2.51
-    </PRE>
-    """
-
-    func testSoundingFindsTheLayer() throws {
-        let t = Date(timeIntervalSince1970: 1_798_804_800)
-        let s = try XCTUnwrap(Sounding(page: Self.kaunas, station: "Kaunas", time: t))
-        XCTAssertEqual(s.gradient, 126, accuracy: 1)
-        XCTAssertEqual(s.bottom, 316)
-        XCTAssertEqual(s.top, 409)
-        XCTAssertEqual(s.bending, .strong)
-        XCTAssertTrue(Wording.sounding(s).hasPrefix("Kaunas, "))
-        XCTAssertTrue(Wording.sounding(s).contains("stiprus bangas lenkiantis sluoksnis nuo 320 iki 410 m"))
-        XCTAssertNil(Sounding(page: "Unable to retrieve the data", station: "Kaunas", time: t))
+    func testMepsGrid() throws {
+        let k = MepsGrid.position(of: Coordinate(lat: 54.88, lon: 23.84))
+        XCTAssertEqual(k.x, 652, accuracy: 0.5)
+        XCTAssertEqual(k.y, 173, accuracy: 0.5)
+        XCTAssertNil(MepsWindow(around: Coordinate(lat: 40, lon: 23)))
+        let w = try XCTUnwrap(MepsWindow(around: Coordinate(lat: 54.75, lon: 23.49)))
+        XCTAssertEqual(w.y0, 0)
+        XCTAssertLessThan(w.x1, MepsGrid.width)
     }
 
-    func testBalloonStationsAndTimes() {
-        let near = BalloonStation.near(Coordinate(lat: 54.9, lon: 23.9))
-        XCTAssertEqual(near.map(\.name), ["Kaunas", "Varšuva"])
-        XCTAssertTrue(BalloonStation.near(Coordinate(lat: 0, lon: 0)).isEmpty)
+    /// Nine real columns of air around Vilnius, 1 January 2027, 12 UTC. The expected numbers come from a separate calculation.
+    func testMepsColumns() throws {
+        let w = MepsWindow(x0: 679, y0: 162, columns: 3, rows: 3)
+        let data = try XCTUnwrap(Data(base64Encoded: Self.mepsAnswer))
+        let f = try MepsField(data: data, window: w)
+        let expected: [Float] = [81.53, 116.35, 155.07, 101.30, 109.41, 89.59, 112.16, 136.71, 86.51]
+        for (a, b) in zip(f.values, expected) { XCTAssertEqual(a, b, accuracy: 0.1) }
+        XCTAssertEqual(try XCTUnwrap(f.value(at: Coordinate(lat: 54.69, lon: 25.15))), 109.41, accuracy: 0.1)
+        XCTAssertNil(f.value(at: Coordinate(lat: 55.7, lon: 21.15)))
+        XCTAssertThrowsError(try MepsField(data: data.prefix(2000), window: w))
+        XCTAssertThrowsError(try MepsField(data: Data("Error {".utf8), window: w))
+    }
+
+    func testMepsRuns() {
+        let list = MepsClient.runs(catalog: "a/meps_det_2_5km_20270102T06Z.ncml b/meps_det_2_5km_20270102T09Z.ncml meps_det_vc_2_5km_20270102T12Z.ncml")
+        XCTAssertEqual(list.map(\.file), ["meps_det_2_5km_20270102T09Z.ncml", "meps_det_2_5km_20270102T06Z.ncml"])
         // 2 January 2027, 12:48 UTC
-        let now = Date(timeIntervalSince1970: 1_798_894_080)
-        let times = SoundingClient.times(near[0], now: now)
-        XCTAssertEqual(times.count, 4)
-        XCTAssertEqual(SoundingClient.url(station: "26629", time: times[1]).absoluteString,
-                       "https://weather.uwyo.edu/wsgi/sounding?datetime=2027-01-01%2012:00:00&id=26629&type=TEXT:LIST&src=FM35")
+        let steps = MepsClient.steps(file: list[0].file, start: list[0].start, now: Date(timeIntervalSince1970: 1_798_894_080))
+        XCTAssertEqual(steps.first?.hour, 3)
+        XCTAssertEqual(steps.last?.hour, 66)
+        let u = MepsClient.url(steps[0], window: MepsWindow(x0: 460, y0: 92, columns: 46, rows: 21)).absoluteString
+        XCTAssertTrue(u.hasPrefix("https://thredds.met.no/thredds/dodsC/mepslatest/meps_det_2_5km_20270102T09Z.ncml.dods?air_temperature_ml.air_temperature_ml%5B3%5D%5B34:1:64%5D%5B92:8:252%5D%5B460:8:820%5D,"))
     }
+
+    static let mepsAnswer = """
+    RGF0YXNldCB7CiAgICBGbG9hdDY0IGFwW2h5YnJpZCA9IDMxXTsKICAgIEZsb2F0NjQgYltoeWJyaWQgPSAzMV07CiAgICBTdHJ1Y3R1cmUgewogICAg\
+    ICAgIEZsb2F0MzIgc3BlY2lmaWNfaHVtaWRpdHlfbWxbdGltZSA9IDFdW2h5YnJpZCA9IDMxXVt5ID0gM11beCA9IDNdOwogICAgfSBzcGVjaWZpY19o\
+    dW1pZGl0eV9tbDsKICAgIFN0cnVjdHVyZSB7CiAgICAgICAgRmxvYXQzMiBhaXJfdGVtcGVyYXR1cmVfbWxbdGltZSA9IDFdW2h5YnJpZCA9IDMxXVt5\
+    ID0gM11beCA9IDNdOwogICAgfSBhaXJfdGVtcGVyYXR1cmVfbWw7CiAgICBTdHJ1Y3R1cmUgewogICAgICAgIEZsb2F0MzIgc3VyZmFjZV9haXJfcHJl\
+    c3N1cmVbdGltZSA9IDFdW2hlaWdodCA9IDFdW3kgPSAzXVt4ID0gM107CiAgICB9IHN1cmZhY2VfYWlyX3ByZXNzdXJlOwp9IG1lcHMyNWVwc2FyY2hp\
+    dmUvMjAyNy8wMS8wMS9tZXBzX2RldF9tbF8yMDI3MDEwMVQwNloubmNtbDsKCkRhdGE6CgAAAB8AAAAfQK3TOMAAAABAqcTdUAAAAECmHMvQAAAAQKLY\
+    kBAAAABAn+jTIAAAAECa1xJwAAAAQJZwmCAAAABAkqcMMAAAAECO0VLgAAAAQIlI4sAAAABAhJexIAAAAECAow+IAAAAQHqlaPAAAABAdSFYIAAAAEBw\
+    koAwAAAAQGmraaAAAABAY5eOUAAAAEBdZPwQAAAAQFWYSaAAAABATurnoAAAAEBFaMjAAAAAQDxdvsAAAABAMalG+AAAAEAkCeZoAAAAQBN/uyAAAAA/\
+    /ErDIAAAAD/VjNmAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfAAAAHz/mXkmAAAAAP+cdp7AAAAA/59NboAAAAD/ofyKAAAAA\
+    P+kgxvAAAAA/6bgeYAAAAD/qRQbwAAAAP+rHqkAAAAA/60CyUAAAAD/rsNZAAAAAP+wYnsAAAAA/7HiO8AAAAD/s0SRgAAAAP+0i10AAAAA/7W4asAAA\
+    AD/ts10gAAAAP+3zCLAAAAA/7i2DgAAAAD/uYzBgAAAAP+6UbyAAAAA/7sGdEAAAAD/u6xVwAAAAP+8RMgAAAAA/7zRLoAAAAD/vVLqgAAAAP+9y16AA\
+    AAA/7478UAAAAD/vqYqQAAAAP+/C7XAAAAA/79uQQAAAAD/v899wAAAAAAABFwAAARc6RkeWOhj3ljqqucs6QkeWOgqLljqd6cs6Ma+WOhC3ljqYW8s6\
+    atyNOiaAjTquckY6ZXCNOhQgjTquAEY6VqCNOgesjTqs0EY6gDvxOkpv4jqzH/E6gtvxOi2/4jq38/E6bv/iOhEf4jq6d/E6kAtpOm620jqoo2k6j69p\
+    Oko+0jqvS2k6dkbSOiee0jrEy2k6p+DOOn0ZnDqGaM46ktzOOlrBnDqZHM46cnGcOjrpnDrlSM46tVkUOn6qKDpJmig6j60UOmNCKDqclRQ6cPIoOkG6\
+    KDsDioo6qxySOoCgkjpE4SQ6koiSOnE5JDq7GJI6gkiSOkghJDsBGEk6qUU+OoxFPjpwOnw6pK0+OojRPjrFwT46nVk+Ol2afDrpwT46ylebOqs3mzqa\
+    P5s6wVebOp9bmzrA25s6wqObOn0nNjr0g5s69n98OtRDfDqho3w64pt8Oq/7fDrfa3w65rd8OphzfDsOL747DjEYOvMGLzrTui87Ae8YOrmuLzsS5Rg6\
+    /LYvOtCOLzs7oxg7HQSVOwOilTtM4pU7EI6VOt4VKjs0JJU7BMiVOzUylTte5JU7KHr2OxFQ9jtwmvY7GTD2OyRu9jte5vY7Haj2O2KG9jtqHPY7MD49\
+    OyjOPTt8GD07HD49O1N2PTt6dj07U0Y9O29OPTtzIj07M6DNO1+CzTuB8mY7IybNO2wQzTuBZGY7cjjNO3dkzTt4us07NOS2O3zwtjuFSVs7Ozy2O3ba\
+    tjuE8Vs7fFy2O348tjt8orY7OjqsO4NPVjuJCFY7YC6sO31ArDuIBVY7gQVWO4HUVjuCrVY7UY4AO4XwADuM3wA7eDoAO4DhADuKhAA7gwwAO4O0ADuI\
+    JAA7aUosO4eCFjuQBBY7gPIWO4OGFjuNexY7hRMWO4UbFjuMDRY7cysrO4kclTuSlZU7gwiVO4UTlTuQxpU7hnSVO4ZTlTuO+ZU7d6JuO4oMNzuUnDc7\
+    hJk3O4bANzuS6jc7h4E3O4g9NzuRVzc7erFGO4rOozuViKM7hbOjO4fkozuVLqM7iSejO4lUozuTHaM7fZtSO4vMqTuWgqk7hpepO4ltqTuXz6k7ieup\
+    O4pPqTuUW6k7f3P0O4yt+juXRvo7h4X6O4qq+juZ4Po7irT6O4wI+juVwvo7gIcgO400IDuXtyA7iEEgO4uEIDubMyA7i2QgO41AIDuW+yA7gYoVO43B\
+    FTuYMhU7iNgVO4xkFTucghU7jKMVO44pFTuX0RU7ghzxO46M8TuY4fE7iajxO42n8TueBvE7jUfxO4+T8TuYpvE7gsYqO48+KjuZgyo7ijoqO46YKjuf\
+    TCo7jgoqO5CHKjuZ0So7g4mGO4/ghjuaD4Y7iuuGO493hjugdoY7jxGGO5HRhjualoY7hEodO5C0HTua9h07i9YdO5CeHTuhoh07kAAdO5LvHTubvx07\
+    hWwAO5IbADucVAA7jXUAO5JnADujOwA7kZAAO5SlADudbQAAAAEXAAABF0ODTRxDg2ksQ4Mz/EODZ2xDg3X8Q4NVHEODgWxDg3F8Q4NuPEOD8iVDhCAl\
+    Q4PqRUOEELVDhCm1Q4QK9UOEIPVDhC3lQ4QkBUOEkI9DhLkPQ4STb0OEpf9DhMAPQ4SxL0OErr9DhM1/Q4TNr0OFGFRDhTdEQ4UuhEOFImRDhT6kQ4VL\
+    REOFMaRDhUykQ4VjFEOFgZxDhbCMQ4WyTEOFjXxDhbCMQ4XOzEOFrKxDhbMMQ4XT3EOF41BDhibgQ4YasEOF8TBDhhcQQ4YocEOGG9BDhg8gQ4YlQEOG\
+    RfZDhozWQ4Zx9kOGTrZDhm5GQ4ZrdkOGeyZDhmvWQ4Z55kOGkMJDhtsiQ4a/gkOGqCJDhryiQ4a9gkOGybJDhs7yQ4bdMkOGx0pDhxRqQ4cQWkOG/vpD\
+    hxD6Q4caikOHDQpDhzJqQ4c42kOHBKtDh0qrQ4dy60OHTmtDh3grQ4dsW0OHT7tDh4NLQ4eNi0OHSUBDh48wQ4ec8EOHmDBDh+CAQ4ehgEOHo5BDh6+A\
+    Q4dVsEOHjspDh9kKQ4dTSkOH3UpDiBC6Q4e/KkOH86pDhxW6Q4eEikOH1YJDiAyiQ4ebUkOIJTJDh7pCQ4e1ckOH3rJDh0jiQ4fjEkOIHpJDiBeCQ4fx\
+    wkOIcIJDh7giQ4fqwkOHxUJDh6IiQ4grMkOIZdNDiCJTQ4g7c0OIn3NDh/wzQ4g0Q0OIAMNDh+2TQ4hjg0OIn5NDiFbjQ4h/M0OIqHNDiEpzQ4h4w0OI\
+    TANDiDHjQ4ib80OIw91DiJj9Q4i8HUOIq31DiJQtQ4i4bUOIkv1DiHM9Q4jXLUOI05lDiNi5Q4jxmUOIzwlDiNbpQ4j22UOI1qlDiLRZQ4kSiUOI8bJD\
+    iRMiQ4kgwkOJBfJDiRjiQ4kykkOJFvJDiPLCQ4lKUkOJIl5DiVJOQ4lLHkOJPq5DiVBuQ4lpfkOJTn5DiS1eQ4mALkOJUtNDiYKDQ4l0c0OJdgNDiYdj\
+    Q4mXA0OJhNNDiWajQ4myc0OJg7pDiawqQ4maqkOJp+pDibgqQ4nEmkOJu1pDiZYKQ4ndSkOJtJ9DieBvQ4nIH0OJ089Diem/Q4nyD0OJ5q9DicGPQ4oB\
+    30OJ1r9Dig+/Q4nxL0OKAw9DihYfQ4oZ/0OKDm9DifGfQ4ovj0OJ/sRDijAkQ4oPlEOKK+RDijZEQ4o6hEOKNcRDihpEQ4pY9EOKKchDikm4Q4owCEOK\
+    TAhDilf4Q4pZuEOKYYhDijlIQ4pxKEOKRhpDinJ6Q4pVakOKdHpDioDaQ4p62kOKe+pDimGKQ4qK+kOKZMVDipW1Q4p05UOKkyVDip+VQ4qZRUOKmrVD\
+    inflQ4q1FUOKhtBDirEAQ4qLIEOKssBDirogQ4q1wEOKvcBDip4AQ4rFcEOKozVDissFQ4qo9UOK0YVDithFQ4rN5UOK1bVDircVQ4ripUOKvyRDiuR0\
+    Q4q/FEOK7XRDivNUQ4rj1EOK7wRDitBkQ4r19AAAAAkAAAAJR79lHke/zN5Hvr2eR8AY3ke/wt5Hv0feR8ByHke/Sx5HwAte
+    """
 
     func testWording() {
         let zone = TimeZone(identifier: "Europe/Vilnius")!

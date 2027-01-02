@@ -75,22 +75,6 @@ public enum Wording {
         return "Geriausia kryptis \(sectorTowards[sectorIndex(b.sector)]): lygis \(level(b.level)) iki \(b.reachKm) km."
     }
 
-    /// What a balloon found, without the time
-    public static func layer(_ s: Sounding) -> String {
-        func metres(_ h: Double) -> Int { Int((h / 10).rounded()) * 10 }
-        let heights = "nuo \(metres(s.bottom)) iki \(metres(s.top)) m aukštyje"
-        switch s.bending {
-        case .normal: return "bangas lenkiančio sluoksnio iki 2 km aukščio nerasta."
-        case .weak: return "silpnas bangas lenkiantis sluoksnis \(heights). Tolimesnės stotys gali praeiti šiek tiek geriau."
-        case .strong: return "stiprus bangas lenkiantis sluoksnis \(heights). Tolimesnės stotys gali praeiti geriau."
-        case .duct: return "labai stiprus sluoksnis, bangolaidis, \(heights). Tolimos stotys gali praeiti daug geriau."
-        }
-    }
-
-    public static func sounding(_ s: Sounding, zone: TimeZone = .current) -> String {
-        "\(s.station), \(time(s.time, zone: zone)): \(layer(s))"
-    }
-
     static func formatter(_ format: String, _ zone: TimeZone) -> DateFormatter {
         let f = DateFormatter()
         f.locale = Locale(identifier: "lt_LT")
