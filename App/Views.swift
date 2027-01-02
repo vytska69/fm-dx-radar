@@ -85,6 +85,16 @@ struct NowView: View {
         NavigationStack {
             List {
                 StatusSection()
+                Section("Išmatuota oro balionais") {
+                    ForEach(store.balloons ?? []) { b in
+                        Text(Wording.sounding(b))
+                    }
+                    if let n = store.balloonNote {
+                        Text(n)
+                    } else if store.balloons == nil {
+                        Text("Matavimų dar nėra.")
+                    }
+                }
                 if let c = store.current {
                     Section("F5LEN laikas") {
                         Text(Wording.time(c.step.time))
@@ -101,7 +111,7 @@ struct NowView: View {
                 if store.snapshot != nil {
                     Section("Geriausi laikai per artimiausias dienas pagal F5LEN") {
                         if store.bestTimes.isEmpty {
-                            Text("Per visą prognozės laiką pagerėjimo nenumatoma.")
+                            Text("Prognozė per visą laiką pagerėjimo nerodo.")
                         } else {
                             ForEach(store.bestTimes) { a in
                                 NavigationLink(Wording.row(a)) { StepView(a: a) }
@@ -213,6 +223,12 @@ struct SettingsView: View {
                     Text("Kryptis laikoma gera iki to atstumo, kuriame trys ketvirtadaliai kelio pasiekia nurodytą lygį.")
                     Text("Tai prognozė, ne stebėjimas. Naudojama tik asmeniškai.")
                     Link("Atidaryti F5LEN puslapį", destination: F5LENClient.pageURL)
+                }
+                Section("Apie balionų matavimus") {
+                    Text("Meteorologiniai balionai išmatuoja tikrą orą, todėl kartais parodo sluoksnį, kurio prognozė nemato. Kaune balionas kyla kartą per dieną, 12 valandą pasaulio laiku. Rodomos dvi artimiausios stotys ir pastarosios dienos.")
+                    Text("Sluoksnis tinka tik balionui ir tam laikui. Jis reiškia, kad stotys gali praeiti geriau, o ne kad tikrai praeis.")
+                    Text("Stiprumas skaičiuojamas iš lūžio rodiklio kritimo kylant aukštyn. Vienam kilometrui: nuo 55 silpnas, nuo 79 stiprus, nuo 157 bangolaidis.")
+                    Link("Atidaryti balionų matavimų puslapį", destination: SoundingClient.pageURL)
                 }
                 Section("Apie Lietuvos siųstuvus") {
                     Text("Vietų sąrašas yra iš RRT FM leidimų, 2026 m. gruodžio 30 d. Bokštų koordinatės yra iš RRT televizijos stočių žemėlapio ir Sigito Žilionio stočių sąrašo.")

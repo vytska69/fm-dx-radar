@@ -356,6 +356,43 @@ final class DXCoreTests: XCTestCase {
         XCTAssertNil(HepburnMap.validTime(title: "COPYRIGHT 2026 WILLIAM R HEPBURN", now: now))
     }
 
+    /// Lines as the Wyoming page prints them: Kaunas, 1 January 2027, 12 UTC
+    static let kaunas = """
+    <PRE>   PRES   HGHT   TEMP   DWPT   RELH   MIXR
+      990.0     77    5.0    2.2     82   4.53
+      952.0    393    2.2    0.6     89   4.20
+      941.0    486    2.4   -3.6     65   3.11
+      925.0    623    1.4   -5.6     60   2.72
+      919.0    675    1.0   -6.0     60   2.66
+      900.0    845                   60   2.66
+      856.0   1241   -4.0   -7.6     76   2.51
+    </PRE>
+    """
+
+    func testSoundingFindsTheLayer() throws {
+        let t = Date(timeIntervalSince1970: 1_798_804_800)
+        let s = try XCTUnwrap(Sounding(page: Self.kaunas, station: "Kaunas", time: t))
+        XCTAssertEqual(s.gradient, 126, accuracy: 1)
+        XCTAssertEqual(s.bottom, 316)
+        XCTAssertEqual(s.top, 409)
+        XCTAssertEqual(s.bending, .strong)
+        XCTAssertTrue(Wording.sounding(s).hasPrefix("Kaunas, "))
+        XCTAssertTrue(Wording.sounding(s).contains("stiprus bangas lenkiantis sluoksnis nuo 320 iki 410 m"))
+        XCTAssertNil(Sounding(page: "Unable to retrieve the data", station: "Kaunas", time: t))
+    }
+
+    func testBalloonStationsAndTimes() {
+        let near = BalloonStation.near(Coordinate(lat: 54.9, lon: 23.9))
+        XCTAssertEqual(near.map(\.name), ["Kaunas", "Varšuva"])
+        XCTAssertTrue(BalloonStation.near(Coordinate(lat: 0, lon: 0)).isEmpty)
+        // 2 January 2027, 12:48 UTC
+        let now = Date(timeIntervalSince1970: 1_798_894_080)
+        let times = SoundingClient.times(near[0], now: now)
+        XCTAssertEqual(times.count, 4)
+        XCTAssertEqual(SoundingClient.url(station: "26629", time: times[1]).absoluteString,
+                       "https://weather.uwyo.edu/wsgi/sounding?datetime=2027-01-01%2012:00:00&id=26629&type=TEXT:LIST&src=FM35")
+    }
+
     func testWording() {
         let zone = TimeZone(identifier: "Europe/Vilnius")!
         var utc = Calendar(identifier: .gregorian)

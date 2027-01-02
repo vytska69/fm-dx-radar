@@ -18,6 +18,9 @@ final class Store: ObservableObject {
     /// What the last Hepburn download did, for finding faults
     @Published var hepburnLog = "Hepburn dar nebuvo siunčiamas."
     @Published var hepburnBusy = false
+    /// Balloon measurements of the last days, newest first; nil before the first download
+    @Published var balloons: [Sounding]?
+    @Published var balloonNote: String?
     @Published var busy = false
     @Published var progress = ""
     @Published var error: String?
@@ -48,6 +51,10 @@ final class Store: ObservableObject {
            let saved = try? JSONDecoder().decode(Snapshot.self, from: data) {
             hepburn = saved
         }
+        if let data = try? Data(contentsOf: Self.balloonURL),
+           let saved = try? JSONDecoder().decode([Sounding].self, from: data) {
+            balloons = saved
+        }
     }
 
     static var cacheURL: URL {
@@ -65,6 +72,38 @@ final class Store: ObservableObject {
     /// A place typed in by hand; turns the phone's own location off
     static var hepburnURL: URL {
         cacheURL.deletingLastPathComponent().appendingPathComponent("hepburn.json")
+    }
+
+    static var balloonURL: URL {
+        cacheURL.deletingLastPathComponent().appendingPathComponent("balionai.json")
+    }
+
+    private func loadBalloons(home: Coordinate) async {
+        progress = "Siunčiu balionų matavimus."
+        balloonNote = nil
+        guard !BalloonStation.near(home).isEmpty else {
+            balloons = []
+            balloonNote = "Arti tavo vietos žinomų balionų stočių nėra."
+            return
+        }
+        let r = await SoundingClient().recent(near: home)
+        if Task.isCancelled { return }
+        if r.failed > 0 {
+            balloonNote = "Nepavyko perskaityti \(r.failed) balionų matavimų."
+        } else if r.found.isEmpty {
+            balloonNote = "Pastarųjų dienų balionų matavimų nėra."
+        }
+        // after a failed download the older measurements stay, they carry their own time
+        if r.found.isEmpty, r.failed > 0 { return }
+        balloons = r.found
+        if let data = try? JSONEncoder().encode(r.found) {
+            try? data.write(to: Self.balloonURL, options: .atomic)
+        }
+    }
+
+    /// The newest measurement, if it is less than a day and a half old
+    private var newestBalloon: Sounding? {
+        balloons?.first.flatMap { Date().timeIntervalSince($0.time) < 36 * 3600 ? $0 : nil }
     }
 
     func upcoming(_ s: Snapshot?) -> [StepAnalysis] {
@@ -198,7 +237,7 @@ final class Store: ObservableObject {
     /// Refreshes when the data is old or belongs to another place; otherwise only re-reads the clock
     func wake() {
         if busy { return }
-        let old = snapshot.map { $0.steps.contains { $0.sites == nil } || Date().timeIntervalSince($0.fetched) > 3 * 3600 || Geo.distanceKm($0.home, home) > 30 } ?? true
+        let old = balloons == nil || (snapshot.map { $0.steps.contains { $0.sites == nil } || Date().timeIntervalSince($0.fetched) > 3 * 3600 || Geo.distanceKm($0.home, home) > 30 } ?? true)
         if old { refresh() } else { objectWillChange.send() }
     }
 
@@ -232,6 +271,8 @@ final class Store: ObservableObject {
             snapshot = nil
             try? FileManager.default.removeItem(at: Self.cacheURL)
         }
+        await loadBalloons(home: home)
+        if Task.isCancelled { return }
         await loadHepburn(home: home)
         if Task.isCancelled { return }
         progress = "Jungiuosi prie F5LEN."
@@ -270,6 +311,7 @@ final class Store: ObservableObject {
                 error = "Nepavyko atsisiųsti \(failed) iš \(steps.count) prognozės žingsnių."
             }
             var spoken = "Prognozė atnaujinta."
+            if let b = newestBalloon { spoken += " Išmatuota: " + Wording.sounding(b) }
             if let c = current { spoken += " F5LEN: " + Wording.headline(c) }
             if let h = current(hepburn) { spoken += " Hepburn: " + Wording.headline(h) }
             if let n = hepburnNote { spoken += " " + n }
@@ -283,6 +325,7 @@ final class Store: ObservableObject {
             busy = false
             progress = ""
             var spoken = self.error ?? ""
+            if let b = newestBalloon { spoken += " Išmatuota: " + Wording.sounding(b) }
             if let h = current(hepburn) { spoken += " Hepburn: " + Wording.headline(h) }
             if let n = hepburnNote { spoken += " " + n }
             say(spoken)
